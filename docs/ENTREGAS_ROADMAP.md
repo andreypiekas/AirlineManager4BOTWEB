@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-28 — Migração do perfil principal para o Raspberry com Docker
+
+- A imagem ARM64 `airlinemanager4botweb:96741e9-arm64` usa o mesmo código que rodava na origem, com o Dockerfile de `2053aba`, Python 3.13 e o par Chromium e ChromeDriver 156. O Compose em `/opt/airlinemanager4botweb` executa como usuário sem privilégios e publica o painel em `192.168.18.71:8744`. O token existente foi preservado. A política `unless-stopped` permite retomar o contêiner após reiniciar o Docker.
+- Antes de parar a origem, um contêiner isolado abriu o painel autenticado com o worker parado, retornou 403 sem token, listou 30 hubs e respondeu à consulta de demanda LAX–TUN. O Chromium headless retomou a sessão copiada e verificou o identificador nativo da companhia em leitura. Os bancos `native_demand.sqlite3` e `investment_journal.sqlite3` passaram no `integrity_check` antes e depois da sincronização final.
+- Após a confirmação da cópia, a parada de `am4bot@principal.service` permitiu verificar por SHA-256 os 9.696 arquivos do estado final. Foram transferidos configuração, credenciais, dados, logs, o perfil ativo do navegador, a sessão legada e os 28 arquivos de backups históricos (1,5 GiB). Os backups incluem o journal exportado, a definição da unidade systemd e arquivos de recuperação. Travas e sockets transitórios do Chromium ficaram fora da cópia.
+- O painel de destino confirmou o worker em `RUNNING`, 30 hubs e o contêiner saudável com zero reinícios. A primeira leitura operacional conferiu caixa e frota, com 226 aeronaves no total. A unidade antiga foi desabilitada e seu processo permaneceu encerrado. O Portainer continuou ativo. O planejamento continua em análise no G0, com compras de aeronave e hub desativadas. Qualquer reversão deve parar o contêiner do Raspberry e conciliar o estado mais recente antes de reativar a unidade antiga.
+
 ## 2026-11-27 — Instalação local em Docker
 
 - O Docker Compose construiu e iniciou `airlinemanager4botweb:local` no Windows, com a revisão `ad996bf`, a mais recente da branch de desenvolvimento no GitHub no início da tarefa. O painel escuta em `127.0.0.1:8745` e exige token. A imagem inclui Python 3.13, Chromium e ChromeDriver e executa com usuário sem privilégios. O volume do perfil `docker` guarda configurações, dados e sessão.
