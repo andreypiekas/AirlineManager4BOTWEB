@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-28 — Acesso ao painel por Wi-Fi no Raspberry
+
+- O painel passou a responder em `192.168.18.47:8744` pelo Wi-Fi e em `192.168.18.71:8744` pela Ethernet. O Compose publica em `127.0.0.1:8744`. A unidade `am4-painel.socket` está habilitada com `FreeBind=yes` e encaminha apenas os dois endereços locais para o contêiner, que pode iniciar antes de o DHCP atribuir os IPs. [Documentação do systemd](https://www.freedesktop.org/software/systemd/man/256/systemd.socket.html)
+- A estação de trabalho recebeu HTTP 403 sem token nos dois endereços e HTTP 200 ao abrir o link com token no IP do Wi-Fi. O painel autenticado confirmou `RUNNING` pelo Wi-Fi e pela Ethernet após recriar o contêiner. A validação ocorreu com os dois endereços ativos. O token foi preservado e fica no arquivo de segredos do perfil.
+- O backup do Compose anterior está no Raspberry em `/opt/airlinemanager4botweb/backups`. Para reverter a publicação, parar `am4-painel.socket` e `am4-painel.service` antes de restaurar o Compose e recriar o contêiner. Os IPs locais são atribuídos por DHCP.
+
 ## 2026-11-28 — Migração do perfil principal para o Raspberry com Docker
 
 - A imagem ARM64 `airlinemanager4botweb:96741e9-arm64` usa o mesmo código que rodava na origem, com o Dockerfile de `2053aba`, Python 3.13 e o par Chromium e ChromeDriver 156. O Compose em `/opt/airlinemanager4botweb` executa como usuário sem privilégios e publica o painel em `192.168.18.71:8744`. O token existente foi preservado. A política `unless-stopped` permite retomar o contêiner após reiniciar o Docker.
