@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-28 — Bloqueio da instância antiga do AM4
+
+- A origem em `192.168.101.234` já estava com `am4bot@principal.service` inativo e desabilitado. A inspeção não encontrou processo, timer, cron ou contêiner do AM4 na origem.
+- O serviço foi mascarado no systemd para bloquear também a inicialização manual. `LoadState` e `UnitFileState` retornaram `masked`, `ActiveState` retornou `inactive`, `MainPID` ficou em zero e a porta 8744 estava fechada. As somas SHA-256 da definição da unidade, do drop-in, da configuração e dos bancos SQLite conferiram antes e depois. A instalação e o diretório de backups foram preservados.
+- O painel autenticado no Raspberry confirmou `RUNNING`. Para uma reversão futura, conciliar primeiro o estado e desligar o contêiner atual antes de remover a máscara e reativar a unidade antiga.
+
 ## 2026-11-28 — Reinício validado com apenas Wi-Fi no Raspberry
 
 - Foi executado um reinício normal após verificar a Ethernet sem enlace e o SSH autenticado em `192.168.18.47`. O identificador de boot mudou. Depois do reinício, `eth0` continuou sem enlace e `wlan0` recuperou o IP `192.168.18.47` via DHCP e a rota padrão.
