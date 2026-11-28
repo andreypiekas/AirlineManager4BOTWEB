@@ -1,5 +1,10 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-28 — Verificação de decolagens no Raspberry
+
+- O log do contêiner registrou o envio geral em modo real às 18h56min17s BRT. As leituras de frota em voo passaram de 216 às 18h48min25s para 223 às 19h00min30s. O comando geral registra o envio e deixa quantidade e confirmação individuais pendentes.
+- Após o reinício, a auditoria conciliou 224 rotas em 12 páginas e o worker enviou outro comando geral às 19h18min37s. O painel havia recebido um pedido de parada às 19h17min11s. Às 19h19min19s o worker estava em `IDLE`, com o contêiner saudável e zero reinícios automáticos. Consulta de logs e endpoints somente leitura.
+
 ## 2026-11-28 — Bloqueio da instância antiga do AM4
 
 - A origem em `192.168.101.234` já estava com `am4bot@principal.service` inativo e desabilitado. A inspeção não encontrou processo, timer, cron ou contêiner do AM4 na origem.
