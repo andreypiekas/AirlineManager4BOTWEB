@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-29 — Comparação das três rotas do A380 no worker
+
+- Às 15h52 BRT, a consulta autenticada no Docker releu CCS–CKY (1.102/489/431 Y/J/F), ASM–LHR (1.652/339/416) e KGL–DKR (1.221/285/459). São contagens diárias com aviso de evento. Todas as rotas estavam com zero aeronaves em operação e zero aptas. O detalhe omitiu `Today` e o jogo não abriu prévia para tarifas ou taxa de abertura.
+- O saldo bruto confirmado às 15h51 foi US$ 236.829.639. A captura de hangar das 15h40 mostrava 228/228 vagas PAX. As obrigações em aberto continuavam sem valores confirmados. As cotações do jogo na captura foram US$ 1.900 por 1.000 lb e US$ 122 por 1.000 quotas. O modelo configurado era A380-800 com Trent 972.
+- Caracas–Conacri segue como líder provisória da triagem. A comparação econômica e a homologação da compra dependem de demanda residual, tarifas, taxa, vaga e caixa líquido verificados.
+- 104 testes passaram para a prévia de compra, o diagnóstico autenticado e a cotação de rota com aeronave estacionada.
+- O ciclo seguinte detectou uma aeronave em Parked, oito em Pending e hangar com zero vagas. Às 16h04 BRT, o painel ainda mostrava US$ 235.302.845 brutos, da leitura das 15h58. A prévia isolada de Caracas com 151/97/85 Y/J/F e a nova tentativa de consultar as três rotas retornaram HTTP 409 enquanto o worker executava o ciclo. A elegibilidade do avião estacionado segue sem confirmação. Ambas as compras estavam desligadas e o journal continuou com zero intenções e zero tentativas. Nenhum pedido enviado.
+
 ## 2026-11-29 — Frota e histórico financeiro no painel por hub
 
 - O inventário do Raspberry registrava 228 aeronaves e 30 hubs próprios. Os cartões exibiam apenas a frota com base permanente confirmada, e nenhuma aeronave tinha essa evidência individual.
