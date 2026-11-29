@@ -7,6 +7,7 @@ from selenium.webdriver.common.by import By
 import native_route_quotes
 import parked_route_quote as collector
 import paths
+import route_observation
 from market import MarketQuote
 from reroute import _FORM
 from route_stopover import _FARES, _READ, parked_seat_layout
@@ -68,6 +69,26 @@ class Bot:
         assert script == "$('#newRouteInfo').hide(); arrId = arguments[0];"
         self.events.append("close")
         self.arrival = args[0]
+
+
+def test_targeted_observation_preserves_residual_and_quotes_only_existing_aircraft(monkeypatch):
+    bot = Bot()
+    bot.close_popup = lambda *, quiet: bot.events.append("close popup")
+    bot.open_popup = lambda *_args: bot.events.append("routes popup")
+    monkeypatch.setattr(route_observation, "research_details", lambda *_: DETAIL.copy())
+    request = route_observation.RouteObservationRequest(((ORIGIN, DESTINATION, 9831),))
+
+    report = route_observation.observe_routes(bot, request)
+
+    route = report["routes"][0]
+    assert route["detail"]["observed_today_demand"] == {"y": 1800, "j": 300, "f": 160}
+    assert route["existing_aircraft_quote"] == {
+        "aircraft_id": AIRCRAFT, "distance_km": 9831, "route_fee": 996630,
+        "fares_yjf": (4103, 8425, 12998), "fuel_lbs_per_leg": 212273, "co2_kg_per_pax_km": 0.16,
+    }
+    assert report["read_only"] and not report["execution_available"]
+    assert bot.events == ["close popup", "routes popup", "preview", "autoprice", "close", "close popup"]
+    assert bot.arrival == 17
 
 
 @pytest.fixture

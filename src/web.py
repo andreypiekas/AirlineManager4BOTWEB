@@ -64,6 +64,7 @@ from route_creation import has_pending_creation
 from reroute import has_pending_reroute
 from investment_plan_bridge import build_aircraft_intent_plan
 from aircraft_order_preview import AircraftPreviewRequest
+from route_observation import RouteObservationRequest
 from expansion_metrics import build_expansion_metrics
 from portfolio_planner import compare_portfolio
 from portfolio_planner import compare_audited_portfolio
@@ -609,12 +610,19 @@ class WebDashboard:
         return self._admin_probe_result(lambda: self.bot.request_flight_history_probe(aircraft_id))
 
     def aircraft_order_preview(self, payload: dict) -> tuple[int, dict]:
-        """Check a one-unit quote through the authenticated observation worker."""
+        """Check a one-unit quote through the authenticated browser owner."""
         try:
             preview = AircraftPreviewRequest.from_payload(payload)
         except ValueError as exc:
             return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
         return self._admin_probe_result(lambda: self.bot.request_aircraft_order_preview(preview))
+
+    def route_observation(self, payload: dict) -> tuple[int, dict]:
+        try:
+            routes = RouteObservationRequest.from_payload(payload)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        return self._admin_probe_result(lambda: self.bot.request_route_observation(routes))
 
     @staticmethod
     def _admin_probe_result(request: Callable[[], tuple[str, Optional[dict]]]) -> tuple[int, dict]:
@@ -968,7 +976,7 @@ class WebDashboard:
                 path = urlparse(self.path).path
                 admin_probe = path in (
                     "/api/admin/game-source-probe", "/api/admin/flight-history-probe",
-                    "/api/admin/aircraft-order-preview",
+                    "/api/admin/aircraft-order-preview", "/api/admin/route-observation",
                 )
                 protected_action = path in (
                     "/api/investment/policy", "/api/investment/stop", "/api/research/demand/request",
@@ -1001,6 +1009,8 @@ class WebDashboard:
                                 or re.fullmatch(r"[1-9][0-9]{0,13}", aircraft_id) is None):
                             return self._json({"ok": False, "message": "Informe um ID de aeronave válido."}, 400)
                         status, report = dashboard.flight_history_probe(aircraft_id)
+                    elif path == "/api/admin/route-observation":
+                        status, report = dashboard.route_observation(payload)
                     else:
                         status, report = dashboard.aircraft_order_preview(payload)
                     return self._json(report, status)

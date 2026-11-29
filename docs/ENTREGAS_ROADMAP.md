@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-29 — Observação no Chromium do worker e implantação no Raspberry
+
+- O observador anterior tentava abrir outro Chromium no Raspberry. A nova consulta administrativa aceita até três pares de aeroportos e executa na fila autenticada do próprio worker. Confere a companhia antes e depois, relê o detalhe e tenta uma prévia de rota com aeronave identificada. A tarifa e a taxa, quando obtidas, pertencem à aeronave existente consultada. A prévia de encomenda passou a usar a mesma fila no worker normal quando ambas as compras estão desligadas.
+- A imagem ARM64 `observation-29c9-arm64` foi construída sobre a imagem anterior. Os imports foram conferidos na construção. O Compose foi preservado em backup e somente o serviço AM4 foi recriado. O painel autenticado voltou a `RUNNING`, saúde `healthy` e zero reinícios automáticos. A primeira auditoria conciliou 224 rotas em 12 páginas. O hangar PAX estava em 228/228 e o saldo bruto da retomada era US$ 14.218.010.
+- 121 testes dirigidos passaram, incluindo autenticação e limite do endpoint, execução na thread que possui o navegador, validação da companhia, preservação do residual e fechamento da prévia sem criar rota. Ruff aprovou os arquivos alterados. O journal confirmou zero intenções e zero tentativas. Ambas as compras continuam desligadas.
+- Às 01h49 BRT, `POST /api/admin/route-observation` concluiu a leitura autenticada dos três finalistas com HTTP 200. CCS–CKY teve demanda diária Y/J/F de 1.102/489/431 e pistas de 11.483/10.826 ft. ASM–LHR teve 1.652/339/416 e pistas de 9.842/12.799 ft. KGL–DKR teve 1.221/285/459 e pistas de 11.483/11.450 ft. Todos exibiram aviso de evento, zero aeronaves na rota, zero aptas e nenhuma linha de demanda residual. Sem aeronave apta, o jogo não forneceu tarifa nem taxa de abertura. A janela inicial de prévia de encomenda retornou ocupado. O ciclo terminou com US$ 14.191.800 brutos e 228/228 vagas PAX. A compra do candidato líder na simulação não foi homologada.
+
 ## 2026-11-29 — Capacidade, caixa e nova tentativa de observar os finalistas
 
 - Às 01h05 BRT, o painel autenticado confirmou US$ 223.213.597 de saldo bruto e hangar PAX 227/227. Havia duas manutenções e uma entrega pendentes. Compra legada e planejada desligadas. O saldo bruto já cobria o preço simulado de US$ 216.964.503 de Caracas–Conacri, com compromissos em aberto e zero vagas.

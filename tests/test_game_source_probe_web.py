@@ -166,6 +166,27 @@ def test_admin_probe_returns_only_sanitized_data_from_existing_bot():
     assert bot.probe_calls == 1
 
 
+def test_route_observation_requires_authenticated_post_and_a_bounded_request():
+    bot = FakeBot()
+    observed = []
+    bot.request_route_observation = lambda req: (
+        observed.append(req.routes) or "ok", {"execution_available": False}
+    )
+    endpoint = "/api/admin/route-observation"
+    route = {"origin_id": "3207", "destination_id": "1004", "distance_km": 5838}
+    body = json.dumps({"routes": [route]}).encode()
+    with served(bot) as (port, _):
+        assert request(port, path=endpoint + "?token=" + TOKEN,
+                       headers={"X-AM4": "1"}, body=body)[0] == 403
+        for routes in ([], [route] * 4, [route, route], [{**route, "distance_km": True}]):
+            assert request(port, path=endpoint, headers=authorized(),
+                           body=json.dumps({"routes": routes}).encode())[0] == 400
+        assert not observed
+        status, raw = request(port, path=endpoint, headers=authorized(), body=body)
+    assert status == 200 and json.loads(raw)["report"] == {"execution_available": False}
+    assert observed == [(("3207", "1004", 5838),)]
+
+
 @pytest.mark.parametrize("headers,path", [
     ({"X-AM4": "1"}, ENDPOINT),
     ({"X-Token": "wrong", "X-AM4": "1"}, ENDPOINT),

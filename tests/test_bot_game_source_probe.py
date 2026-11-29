@@ -8,6 +8,7 @@ from contextlib import contextmanager
 
 from aircraft_order_preview import AircraftPreviewRequest
 from bot import Bot, BotState
+from route_observation import RouteObservationRequest
 
 
 class Driver:
@@ -207,6 +208,45 @@ def test_flight_history_probe_validates_id_and_recovers_after_timeout():
         bot.driver.release.set()
         wait_until_idle(bot)
         assert bot.request_game_source_probe(timeout=2)[0] == "ok"
+
+
+def test_route_observation_reuses_normal_worker_and_verifies_company(monkeypatch):
+    bot = make_bot()
+    request = RouteObservationRequest((("3207", "1004", 5838),))
+    calls = []
+    bot._require_observation_session = lambda: calls.append(("session", threading.get_ident()))
+    bot._verify_observation_company = lambda: calls.append(("company", threading.get_ident()))
+
+    def observe(worker, payload):
+        assert worker is bot and payload is request
+        calls.append(("read", threading.get_ident()))
+        return {"read_only": True, "execution_available": False}
+
+    monkeypatch.setattr("bot.observe_routes", observe)
+    with running_worker(bot):
+        wait_until_idle(bot)
+        scheduled = bot.next_cycle_at
+        assert bot.request_route_observation(request, timeout=2) == (
+            "ok", {"read_only": True, "execution_available": False},
+        )
+        assert calls == [(label, bot._thread.ident)
+                         for label in ("session", "company", "read", "session", "company")]
+        assert bot.next_cycle_at == scheduled
+
+
+def test_normal_worker_preview_requires_both_buyers_to_be_disabled():
+    bot = make_bot()
+    active = {}
+    bot.config.get_bool = lambda section, key, default: active.get((section, key), default)
+    request = AircraftPreviewRequest("12", "24323457", "23", (3, 0, 0), 51000)
+    bot._request_diagnostic_probe = lambda *_: ("queued", None)
+    assert bot.request_aircraft_order_preview(request) == ("unavailable", None)
+    active["options", "autobuy_aircraft"] = False
+    assert bot.request_aircraft_order_preview(request) == ("unavailable", None)
+    active["investment", "auto_buy_aircraft"] = False
+    assert bot.request_aircraft_order_preview(request) == ("queued", None)
+    active["options", "autobuy_aircraft"] = True
+    assert bot.request_aircraft_order_preview(request) == ("unavailable", None)
 
 
 def test_flight_history_probe_and_game_source_probe_share_queue():

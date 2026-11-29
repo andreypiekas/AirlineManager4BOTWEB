@@ -55,6 +55,7 @@ from reroute import has_pending_reroute
 from game_audit import audit_active
 from native_demand_scan import prepare_requested_scan, requested_work, run_demand_slice
 from native_demand_store import DemandStore
+from route_observation import RouteObservationRequest, observe_routes
 from route_registry import RouteRegistry
 from selective_depart import selective_dispatch
 from seats import optimize_seats
@@ -71,6 +72,7 @@ PRICE_WINDOW_SECONDS = 1800
 PROBE_MIN_IDLE_SECONDS = 5.0
 FLIGHT_HISTORY_MIN_IDLE_SECONDS = 8.0
 AIRCRAFT_PREVIEW_MIN_IDLE_SECONDS = 40.0
+ROUTE_OBSERVATION_MIN_IDLE_SECONDS = 30.0
 
 COUNTER_KEYS = ("fuel_bought", "fuel_spent", "co2_bought", "co2_spent", "departures", "routes", "aircraft", "repairs", "checks",
                 "hangar", "campaigns", "campaign_spent", "seats", "seats_spent", "mods", "mods_spent")
@@ -164,7 +166,7 @@ class Bot:
         self._wake = threading.Event()
         self._probe_condition = threading.Condition()
         self._probe_request: Optional[Future] = None
-        self._probe_target: str | AircraftPreviewRequest | None = None
+        self._probe_target: str | AircraftPreviewRequest | RouteObservationRequest | None = None
         self._probe_ready = False
         self._thread: Optional[threading.Thread] = None
         self.history = PriceHistory()
@@ -229,13 +231,25 @@ class Bot:
     def request_aircraft_order_preview(
         self, preview: AircraftPreviewRequest, timeout: float = 70.0,
     ) -> tuple[str, Optional[dict]]:
-        """Recheck a configured quote on an idle observation-only worker."""
-        if not self._observation_only:
+        """Recheck a configured quote without starting another Chromium."""
+        if not self._aircraft_preview_available():
             return "unavailable", None
         return self._request_diagnostic_probe(preview, timeout)
 
+    def _aircraft_preview_available(self) -> bool:
+        if self._observation_only:
+            return True
+        enabled = getattr(self.config, "get_bool", None)
+        return (callable(enabled) and not enabled("options", "autobuy_aircraft", True)
+                and not enabled("investment", "auto_buy_aircraft", True))
+
+    def request_route_observation(
+        self, routes: RouteObservationRequest, timeout: float = 55.0,
+    ) -> tuple[str, Optional[dict]]:
+        return self._request_diagnostic_probe(routes, timeout)
+
     def _request_diagnostic_probe(
-        self, target: str | AircraftPreviewRequest | None, timeout: float,
+        self, target: str | AircraftPreviewRequest | RouteObservationRequest | None, timeout: float,
     ) -> tuple[str, Optional[dict]]:
         if threading.current_thread() is self._thread:
             return "busy", None
@@ -256,7 +270,7 @@ class Bot:
             return "timeout", None
 
     def _execute_game_source_probe(
-        self, request: Future, target: str | AircraftPreviewRequest | None = None,
+        self, request: Future, target: str | AircraftPreviewRequest | RouteObservationRequest | None = None,
     ) -> None:
         """Run the diagnostic on the Selenium-owning worker thread only."""
         outcome: tuple[str, Optional[dict]] = ("unavailable", None)
@@ -265,7 +279,7 @@ class Bot:
                     and not self._wake.is_set() and self.driver is not None
                     and self.state == BotState.RUNNING and self._is_logged_in(timeout=0)):
                 if isinstance(target, AircraftPreviewRequest):
-                    if not self._observation_only:
+                    if not self._aircraft_preview_available():
                         return
                     self._require_observation_session()
                     self._verify_observation_company()
@@ -281,6 +295,12 @@ class Bot:
                         report["order_and_debit_observation"] = read_aircraft_cash_observation(
                             self, pending, target.expected_checkout_cost,
                         )
+                    self._require_observation_session()
+                    self._verify_observation_company()
+                elif isinstance(target, RouteObservationRequest):
+                    self._require_observation_session()
+                    self._verify_observation_company()
+                    report = observe_routes(self, target)
                     self._require_observation_session()
                     self._verify_observation_company()
                 elif isinstance(target, str):
@@ -977,6 +997,8 @@ class Bot:
                                 minimum_idle = FLIGHT_HISTORY_MIN_IDLE_SECONDS
                             elif isinstance(queued_target, AircraftPreviewRequest):
                                 minimum_idle = AIRCRAFT_PREVIEW_MIN_IDLE_SECONDS
+                            elif isinstance(queued_target, RouteObservationRequest):
+                                minimum_idle = ROUTE_OBSERVATION_MIN_IDLE_SECONDS
                             if min(deadline, next_cash_check) - time.monotonic() < minimum_idle:
                                 queued.set_result(("busy", None))
                             else:
