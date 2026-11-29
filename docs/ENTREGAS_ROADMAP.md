@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-28 — Revalidação dos três finalistas do A380 e diagnóstico do observador
+
+- O banco do Raspberry preserva CCS–CKY com 1.102/489/431 passageiros diários, 5.838 km e pista de destino de 10.826 ft. ASM–LHR preserva 1.652/339/416, 5.323 km e 12.799 ft. KGL–DKR preserva 1.221/285/459, 5.561 km e 11.450 ft. As três amostras são de demanda diária Y/J/F com aviso de evento. Não havia detalhe nem cotação nativa correspondente nos registros consultados. Não foi possível confirmar demanda residual, tarifas nem taxa de abertura, portanto a classificação econômica permanece provisória.
+- As tentativas de iniciar o observador em um perfil temporário no mesmo Docker falharam antes de consultar a companhia. A inicialização por TCP expirou ou não publicou o endpoint DevTools. Com o canal direto entre ChromeDriver e Chromium, o erro passou a identificar tempo limite de 60 segundos no renderizador. A tentativa de consultar o Chrome local encontrou o serviço de logon do Windows indisponível. As sessões temporárias do Docker foram encerradas.
+- Às 23h23 BRT, o worker de produção permaneceu em execução. Leu-se saldo bruto de US$ 117.947.945 e hangar PAX com 227/227 vagas ocupadas, uma entrega e uma manutenção pendentes. O preço-base de referência do A380-800 era US$ 215.629.503. As opções de compra legada e planejada estavam desligadas. O journal manteve zero intenções e zero tentativas antes e depois da tentativa de observação. A prévia autenticada da cabine 151/97/85 de Caracas–Conacri segue pendente. Nenhum pedido enviado.
+- 140 testes locais passaram para detalhe da rota, cotação de aeronave estacionada, prévia de compra e pré-voo. O resultado está restrito às verificações simuladas e aos dados de produção efetivamente lidos.
+
 ## 2026-11-28 — Comparação do A380 configurado e ensaio no Docker
 
 - No Raspberry, o perfil principal confirmou A380-800 (modelo 2), RR Trent 972 (motor 7), worker em execução, compras legada e planejada desligadas e modo de análise. O catálogo registrou 600 posições, 14.500 km de alcance e pista mínima de 9.680 ft. Saldo bruto de US$ 90.464.698, abaixo do preço-base de US$ 215.629.503. Hangar PAX 227/227, com uma entrega e uma manutenção pendentes e zero Parked. O ciclo publicado registrou zero candidatos elegíveis.
