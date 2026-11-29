@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-29 — Revalidação após a janela livre do worker
+
+- Às 19h22 BRT, a consulta autenticada no Docker retornou HTTP 200 para CCS–CKY, ASM–LHR e KGL–DKR. As contagens diárias Y/J/F ficaram em 1.102/489/431, 1.652/339/416 e 1.221/285/459. As três rotas tinham aviso de evento, zero aeronaves em operação e zero aptas. `Today` e a prévia nativa de tarifas e taxa de abertura ficaram indisponíveis.
+- A aeronave estacionada da leitura anterior já não constava em Parked. O inventário mais recente mostrou 221 aeronaves em rota, zero em Parked e sete em Pending, todas em manutenção na captura das 19h13. A última leitura nativa do limite do hangar, às 19h02, mostrou 228/228 vagas PAX. O painel mantinha zero vagas às 19h23, e a nova captura ficou sem confirmação independente do hangar.
+- O saldo bruto observado às 19h21 foi US$ 332.618.219, consistente no painel e na captura. Às 19h23, a carteira auditada retornou `nao_comprar`, zero elegíveis e orçamento líquido ausente, com pendências de compromissos e cobertura. Caracas–Conacri segue como líder provisória da simulação. A etapa de prévia de encomenda ficou pendente. Ambas as compras permaneciam desligadas e o journal tinha zero intenções e zero tentativas.
+
 ## 2026-11-29 — Comparação das três rotas do A380 no worker
 
 - Às 15h52 BRT, a consulta autenticada no Docker releu CCS–CKY (1.102/489/431 Y/J/F), ASM–LHR (1.652/339/416) e KGL–DKR (1.221/285/459). São contagens diárias com aviso de evento. Todas as rotas estavam com zero aeronaves em operação e zero aptas. O detalhe omitiu `Today` e o jogo não abriu prévia para tarifas ou taxa de abertura.
