@@ -749,6 +749,11 @@ footer strong { font-weight: 600; color: var(--aqua); }
       <div class="hubs-controls">
         <label class="hubs-field"><span data-t="Buscar base ou aeronave">Buscar base ou aeronave</span>
           <input id="hubsSearch" type="search" autocomplete="off" data-t-placeholder="Código, nome, matrícula ou modelo" placeholder="Código, nome, matrícula ou modelo" aria-controls="hubsGrid hubsUnconfirmedList"></label>
+        <label class="hubs-field"><span data-t="Vínculo com o hub">Vínculo com o hub</span>
+          <select id="hubsInventoryMode" aria-controls="hubsGrid">
+            <option value="operations" data-t="Operação nas rotas">Operação nas rotas</option>
+            <option value="home" data-t="Base permanente">Base permanente</option>
+          </select></label>
         <label class="hubs-field"><span data-t="Ordenar bases">Ordenar bases</span>
           <select id="hubsSort" aria-controls="hubsGrid">
             <option value="name" data-t="Nome da base (A–Z)">Nome da base (A–Z)</option>
@@ -1004,6 +1009,21 @@ const EN = {
   "Bases identificadas pelo seletor do jogo. Vínculos de aeronaves aguardam confirmação individual.": "Hubs identified by the game selector. Aircraft assignments require individual confirmation.",
   "Última leitura": "Last read", "Aguardando leitura de bases no jogo.": "Waiting for hub data from the game.",
   "Aeronaves confirmadas": "Confirmed aircraft", "Rotas com estimativa": "Routes with estimates",
+  "Vínculo com o hub": "Hub relationship", "Operação nas rotas": "Route operations", "Base permanente": "Home hub",
+  "Aeronaves nas rotas": "Aircraft on routes", "Aeronaves com histórico": "Aircraft with flight history",
+  "Receita nas amostras": "Revenue in samples",
+  "Margem estimada nas amostras": "Estimated margin in samples",
+  "Margem média por aeronave com histórico": "Mean margin per aircraft with history",
+  "Maior margem nas amostras": "Highest margin in samples",
+  "Maior margem média por aeronave": "Highest mean margin per aircraft",
+  "Mais aeronaves nas rotas": "Most aircraft on routes",
+  "{x} aeronaves em rotas que passam por hubs próprios.": "{x} aircraft on routes connecting to owned hubs.",
+  "{x} com histórico de voos.": "{x} with flight history.",
+  "Aguardando inventário atual de rotas.": "Waiting for the current route inventory.",
+  "Cobertura operacional parcial.": "Partial route operations coverage.",
+  "Base permanente de cada aeronave ainda a confirmar.": "Aircraft home hubs still awaiting individual confirmation.",
+  "O histórico traz amostras de 24 h. A margem desconta combustível e CO₂ a preços estimados. Rotas entre hubs próprios aparecem nos dois cartões.":
+    "Flight history uses 24-hour samples. Margin deducts fuel and CO₂ at estimated prices. Routes between owned hubs appear on both cards.",
   "Sem dados": "No data", "Ver aeronaves": "View aircraft", "Base a confirmar": "Hub to confirm",
   "Nenhuma base confirmada até o momento.": "No confirmed hubs yet.",
   "aeronaves sem vínculo individual de base confirmado.": "aircraft without a verified home hub.",
@@ -2500,6 +2520,8 @@ const hubSearchText = value => String(value ?? "").normalize("NFD").replace(/[\u
 const hubMeanProfit = hub => Number.isFinite(hub.estimated_profit_per_day) &&
   Number.isFinite(hub.estimated_routes) && hub.estimated_routes > 0
     ? hub.estimated_profit_per_day / hub.estimated_routes : null;
+const hubMeanOperatingMargin = hub => Number.isFinite(hub.estimated_operating_margin) && hub.sampled_aircraft_count > 0
+  ? hub.estimated_operating_margin / hub.sampled_aircraft_count : null;
 const hubCompareName = (a, b) => hubName(a).localeCompare(hubName(b), LANG === "en" ? "en" : "pt-BR");
 function hubSortNumeric(rows, metric, ascending = false) {
   return [...rows].sort((a, b) => {
@@ -2510,9 +2532,11 @@ function hubSortNumeric(rows, metric, ascending = false) {
     return hubCompareName(a, b);
   });
 }
-function sortHubs(rows, order) {
-  if (order === "profit") { return hubSortNumeric(rows, hub => hub.estimated_profit_per_day); }
-  if (order === "average") { return hubSortNumeric(rows, hubMeanProfit); }
+function sortHubs(rows, order, operating = false) {
+  if (order === "profit") {
+    return hubSortNumeric(rows, hub => operating ? hub.estimated_operating_margin : hub.estimated_profit_per_day);
+  }
+  if (order === "average") { return hubSortNumeric(rows, operating ? hubMeanOperatingMargin : hubMeanProfit); }
   if (order === "aircraft") { return hubSortNumeric(rows, hub => hub.aircraft_count); }
   return [...rows].sort(hubCompareName);
 }
@@ -2758,29 +2782,65 @@ function renderHubs(report) {
       " · " + nf.format(fullAudit.unique_aircraft) + " " + tr("IDs únicos verificados") + ".");
   }
   $("hubsScope").textContent = coverage.join(" ");
+  const operations = report.operations;
+  const mode = $("hubsInventoryMode");
+  mode.disabled = !operations?.hubs;
+  const operating = !mode.disabled && mode.value === "operations";
+  const sort = $("hubsSort");
+  sort.options[1].textContent = tr(operating ? "Maior margem nas amostras" : "Maior lucro estimado/dia");
+  sort.options[2].textContent = tr(operating ? "Maior margem média por aeronave" : "Maior média por rota estimada/dia");
+  sort.options[3].textContent = tr(operating ? "Mais aeronaves nas rotas" : "Mais aeronaves confirmadas");
   const confirmedCount = report.hubs.reduce((total, hub) => total + (Number.isFinite(hub.aircraft_count) ? hub.aircraft_count : 0), 0);
   const estimatedCount = report.hubs.reduce((total, hub) => total + (Number.isFinite(hub.estimated_routes) ? hub.estimated_routes : 0), 0);
-  $("hubsCoverage").textContent = tr("Cobertura das estimativas") + ": " + estimatedCount + " / " +
-    confirmedCount + " " + tr("aeronaves com base confirmada possuem estimativas válidas.");
+  const coverageNote = $("hubsCoverage");
+  if (operating) {
+    coverageNote.textContent = operations.status === "unavailable"
+      ? tr("Aguardando inventário atual de rotas.")
+      : [
+        tr("{x} aeronaves em rotas que passam por hubs próprios.", nf.format(operations.linked_aircraft_count)),
+        tr("{x} com histórico de voos.", nf.format(operations.sampled_aircraft_count)),
+        operations.status === "partial" ? tr("Cobertura operacional parcial.") : "",
+        tr("O histórico traz amostras de 24 h. A margem desconta combustível e CO₂ a preços estimados. Rotas entre hubs próprios aparecem nos dois cartões."),
+      ].filter(Boolean).join(" ");
+  } else {
+    coverageNote.textContent = confirmedCount === 0 && report.unconfirmed_aircraft.length
+      ? tr("Base permanente de cada aeronave ainda a confirmar.")
+      : tr("Cobertura das estimativas") + ": " + estimatedCount + " / " + confirmedCount + " " +
+        tr("aeronaves com base confirmada possuem estimativas válidas.");
+  }
 
-  const hubs = sortHubs(report.hubs.filter(hub => {
+  const inventory = operating ? report.hubs.map(hub => {
+    const activity = operations.hubs[hub.id] ?? {aircraft: [], aircraft_count: null};
+    return {...hub, ...activity};
+  }) : report.hubs;
+  const hubs = sortHubs(inventory.filter(hub => {
     const aircraft = Array.isArray(hub.aircraft) ? hub.aircraft : [];
     const terms = [hub.id, hub.code, hub.name, ...aircraft.flatMap(row =>
       [row.registration, row.aircraft_id, row.model, airportLabel(row.origin), airportLabel(row.destination)])];
     return terms.some(value => hubSearchText(value).includes(search));
-  }), $("hubsSort").value);
+  }), sort.value, operating);
   $("hubsCount").textContent = tr("Bases exibidas") + ": " + hubs.length + " / " + report.hubs.length;
   for (const hub of hubs) {
     const card = document.createElement("article"); card.className = "hub-card";
     const heading = document.createElement("h3"); heading.textContent = hubName(hub);
     const metrics = document.createElement("dl"); metrics.className = "hub-metrics";
-    addHubMetric(metrics, "Aeronaves confirmadas", hub.aircraft_count ?? tr("Sem dados"));
-    addHubMetric(metrics, "Rotas com estimativa", hub.estimated_routes ?? tr("Sem dados"));
-    addHubMetric(metrics, "Estimativas pendentes", hub.estimates_pending ?? tr("Sem dados"));
-    addHubMetric(metrics, "Lucro estimado do hub/dia", hubMoney(hub.estimated_profit_per_day));
-    addHubMetric(metrics, "Média por rota estimada/dia", hubMoney(hubMeanProfit(hub)));
+    if (operating) {
+      addHubMetric(metrics, "Aeronaves nas rotas", hub.aircraft_count ?? tr("Aguardando inventário atual de rotas."));
+      if (hub.aircraft_count > 0) {
+        addHubMetric(metrics, "Aeronaves com histórico", hub.sampled_aircraft_count + " / " + hub.aircraft_count);
+        addHubMetric(metrics, "Receita nas amostras", hubMoney(hub.observed_revenue));
+        addHubMetric(metrics, "Margem estimada nas amostras", hubMoney(hub.estimated_operating_margin));
+        addHubMetric(metrics, "Margem média por aeronave com histórico", hubMoney(hubMeanOperatingMargin(hub)));
+      }
+    } else {
+      addHubMetric(metrics, "Aeronaves confirmadas", hub.aircraft_count ?? tr("Sem dados"));
+      addHubMetric(metrics, "Rotas com estimativa", hub.estimated_routes ?? tr("Sem dados"));
+      addHubMetric(metrics, "Estimativas pendentes", hub.estimates_pending ?? tr("Sem dados"));
+      addHubMetric(metrics, "Lucro estimado do hub/dia", hubMoney(hub.estimated_profit_per_day));
+      addHubMetric(metrics, "Média por rota estimada/dia", hubMoney(hubMeanProfit(hub)));
+    }
     card.append(heading, metrics);
-    if (Number.isFinite(hub.aircraft_count) && hub.aircraft_count > 0 && Number.isFinite(hub.estimated_routes)) {
+    if (!operating && Number.isFinite(hub.aircraft_count) && hub.aircraft_count > 0 && Number.isFinite(hub.estimated_routes)) {
       const coverage = document.createElement("div"); coverage.className = "hub-progress";
       const label = document.createElement("span");
       label.textContent = hub.estimated_routes + " / " + hub.aircraft_count + " " + tr("estimativas válidas");
@@ -2802,6 +2862,12 @@ function renderHubs(report) {
         const route = row.origin || row.destination
           ? airportLabel(row.origin) + " ↔ " + airportLabel(row.destination) : tr("Rota não identificada");
         line.textContent = (row.registration || row.aircraft_id || "—") + " · " + (row.model || "—") + " · " + route;
+        if (operating && row.flight_sample) {
+          const sample = row.flight_sample;
+          line.textContent += " · " + tr("Receita nas amostras") + " " + hubMoney(sample.observed_revenue) +
+            " · " + tr("Margem estimada nas amostras") + " " + hubMoney(sample.estimated_operating_margin) +
+            " · " + hubDate(sample.observed_at);
+        }
         list.append(line);
       }
       details.append(title, list);
@@ -4134,7 +4200,7 @@ for (const id of ["hubRecommendationModel", "hubRecommendationSort"]) {
     if (hubRecommendationsReport) { renderHubRecommendations(hubRecommendationsReport); }
   });
 }
-for (const id of ["hubsSearch", "hubsSort"]) {
+for (const id of ["hubsSearch", "hubsSort", "hubsInventoryMode"]) {
   $(id).addEventListener(id === "hubsSearch" ? "input" : "change", () => {
     if (hubInventoryReport) { renderHubs(hubInventoryReport); }
   });

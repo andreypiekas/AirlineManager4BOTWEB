@@ -5,7 +5,7 @@ import json
 import time
 
 import paths
-from hub_registry import HubRegistry
+from hub_registry import HubRegistry, build_hub_operations_view
 from route_registry import HOME_HUB_EVIDENCE, RouteRegistry, endpoint
 
 
@@ -376,3 +376,54 @@ def test_hubs_web_workspace_is_read_only():
     assert 'api("/api/hubs")' in page
     assert 'url.path == "/api/hubs"' in web
     assert 'elif path == "/api/hubs"' not in web
+
+
+def test_operations_use_current_route_and_finance_without_assigning_home_hubs(tmp_path):
+    registry = HubRegistry(tmp_path / "hubs.json")
+    assert registry.record_options([
+        {"id": "2926", "code": "XAP"}, {"id": "2947", "code": "GRU"}, {"id": "3207", "code": "CCS"},
+    ])
+    now = time.time()
+    plane = {"aircraft_id": "101", "registration": "PP-101", "model": "A380-800",
+             "game_route_id": 88, "route_key": "route-1", "route_data_stale": False,
+             "origin": endpoint(code="SBCH"), "destination": endpoint("2947")}
+    sample = {"source": "game_flight_history", "route_correlation": "observed_endpoints",
+              "game_route_id": 88, "route_key": "route-1", "observed_at": now - 60,
+              "flight_count": 2, "observed_revenue": 1000, "estimated_operating_margin": -25.5}
+    routes = {"current_roster_verified": True, "current_roster_available": True,
+              "current_roster_observed_at": now, "current_fleet_coverage_verified": True,
+              "fleet_coverage": {"total": 4, "source": "game_roster_and_route_audit"},
+              "current_relations": [
+                  {**plane, "last_24h": sample},
+                  {**plane, "aircraft_id": "102", "last_24h": {**sample, "game_route_id": 77}},
+                  {**plane, "aircraft_id": "103", "route_data_stale": True, "last_24h": sample},
+                  {**plane, "aircraft_id": "104", "game_route_id": 0},
+              ]}
+    inventory = registry.snapshot(routes, now=now)
+    operations = build_hub_operations_view(inventory, routes, now=now)
+
+    assert operations["status"] == "complete"
+    assert operations["linked_aircraft_count"] == 2
+    assert operations["sampled_aircraft_count"] == 1
+    assert operations["hubs"]["2926"] == operations["hubs"]["2947"]
+    xap = operations["hubs"]["2926"]
+    assert xap["aircraft_count"] == 2
+    assert xap["sampled_aircraft_count"] == 1
+    assert xap["observed_revenue"] == 1000
+    assert xap["estimated_operating_margin"] == -25.5
+    assert xap["aircraft"][0]["flight_sample"]["flight_count"] == 2
+    assert operations["hubs"]["3207"]["aircraft_count"] == 0
+    assert operations["hubs"]["3207"]["observed_revenue"] is None
+    assert all(hub["aircraft_count"] == 0 for hub in inventory["hubs"])
+    assert len(inventory["unconfirmed_aircraft"]) == 4
+
+    partial = build_hub_operations_view({**inventory, "current_fleet_coverage_verified": False}, routes, now=now)
+    assert partial["status"] == "partial"
+    assert partial["hubs"]["3207"]["aircraft_count"] is None
+    assert partial["hubs"]["2926"]["aircraft_count"] == 2
+
+    old_flight_sample = build_hub_operations_view(inventory, routes, now=now + 86400)
+    assert old_flight_sample["hubs"]["2926"]["estimated_operating_margin"] is None
+    stale_roster = build_hub_operations_view(inventory, {**routes, "current_roster_verified": False}, now=now)
+    assert stale_roster["status"] == "unavailable" and stale_roster["linked_aircraft_count"] == 0
+    assert stale_roster["hubs"]["2926"]["aircraft_count"] is None

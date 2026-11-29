@@ -70,6 +70,7 @@ def test_hubs_filters_and_sort_controls_are_labeled_and_target_the_grids():
     page = _page()
     controls = {
         "hubsSearch": "hubsGrid hubsUnconfirmedList",
+        "hubsInventoryMode": "hubsGrid",
         "hubsSort": "hubsGrid",
         "hubRecommendationModel": "hubRecommendationsGrid",
         "hubRecommendationSort": "hubRecommendationsGrid",
@@ -134,6 +135,61 @@ def test_hubs_dashboard_discloses_historical_audit_without_claiming_current_comp
     assert 'tr("IDs únicos verificados")' in renderer
     assert 'report.partial_fleet === true' in renderer
     assert '"Última auditoria integral histórica": "Last verified historical full-fleet audit"' in html
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not available")
+def test_hubs_render_aircraft_and_flights_with_zero_verified_home_assignments(tmp_path):
+    script = "\n".join(_page().scripts)
+    helpers = script[script.index("const hubDate ="):script.index("function addHubMetric(")]
+    renderer = script[script.index("function renderHubs(report)"):script.index("function hubExcludedCosts(")]
+    harness = r"""
+const assert = require("node:assert/strict");
+const LANG = "pt_BR", nf = new Intl.NumberFormat("pt-BR");
+const tr = (text, x) => x === undefined ? text : text.replace("{x}", x);
+const money = String;
+const airportLabel = airport => airport?.code || "—";
+const element = () => ({textContent: "", children: [], append(...items) { this.children.push(...items); },
+  replaceChildren() { this.children = []; }, setAttribute() {}});
+const nodes = {};
+const $ = id => nodes[id] ??= element();
+const document = {createElement: element};
+function addHubMetric(parent, name, value) { parent.append({textContent: name + " " + value, children: []}); }
+"""
+    assertions = r"""
+$("hubsSearch").value = "";
+$("hubsInventoryMode").value = "operations";
+$("hubsSort").value = "profit";
+$("hubsSort").options = [{}, {}, {}, {}];
+const aircraft = {aircraft_id:"101", registration:"PP-258", model:"A380-800",
+  origin:{code:"XAP"}, destination:{code:"SHA"}, flight_sample:{observed_revenue:450, estimated_operating_margin:320}};
+const report = {partial_fleet:true, known_aircraft:1, current_roster_available:true,
+  hubs:[{id:"1", code:"XAP", name:"Chapecó", aircraft:[], aircraft_count:0, estimated_routes:0},
+        {id:"2", code:"GRU", name:"Guarulhos", aircraft:[], aircraft_count:0, estimated_routes:0}],
+  unconfirmed_aircraft:[aircraft],
+  operations:{status:"complete", linked_aircraft_count:1, sampled_aircraft_count:1, hubs:{
+    "1":{aircraft:[aircraft], aircraft_count:1, sampled_aircraft_count:1,
+         observed_revenue:450, estimated_operating_margin:320},
+    "2":{aircraft:[], aircraft_count:0}}}};
+function content(node) { return [node.textContent, ...node.children.map(content)].join(" "); }
+renderHubs(report);
+assert.ok($("hubsCoverage").textContent.includes("1 aeronaves em rotas"));
+assert.ok(content($("hubsGrid").children[0]).includes("Aeronaves nas rotas 1"));
+assert.ok(content($("hubsGrid").children[0]).includes("PP-258"));
+assert.ok(content($("hubsGrid").children[0]).includes("Receita nas amostras 450"));
+$("hubsSearch").value = "pp-258";
+renderHubs(report);
+assert.equal($("hubsGrid").children.length, 1);
+$("hubsSearch").value = "";
+$("hubsInventoryMode").value = "home";
+renderHubs(report);
+assert.ok($("hubsCoverage").textContent.includes("a confirmar"));
+assert.ok(content($("hubsGrid").children[0]).includes("Aeronaves confirmadas 0"));
+assert.equal(report.hubs[0].aircraft_count, 0);
+"""
+    path = tmp_path / "hub_inventory.js"
+    path.write_text(harness + helpers + renderer + assertions, encoding="utf-8")
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
 
 
 def test_investment_policy_controls_have_labels_and_separate_endpoints():

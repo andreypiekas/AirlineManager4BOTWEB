@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-29 — Frota e histórico financeiro no painel por hub
+
+- O inventário do Raspberry registrava 228 aeronaves e 30 hubs próprios. Os cartões exibiam apenas a frota com base permanente confirmada, e nenhuma aeronave tinha essa evidência individual.
+- Hubs e Aeronaves abre em **Operação nas rotas**. Cruza a frota atual com os terminais das rotas e exibe as aeronaves, a receita observada e a margem após combustível e CO₂ quando há uma amostra válida de 24 horas para a mesma rota. Uma aeronave pode aparecer nos dois hubs da rota e entra uma vez na cobertura geral. **Base permanente** continua disponível para consultar a confirmação individual usada pelo planejamento.
+- Passaram 142 testes dirigidos e a checagem Ruff. Os testes cobrem busca por matrícula, exibição de histórico, contagem única de cobertura, amostras desatualizadas e troca de rota. A suíte geral no Windows teve 2.584 aprovações e um pulado. As sete falhas foram no instalador Linux, cujos 16 testes passaram no Ubuntu via WSL.
+- Às 15h38 BRT, o serviço AM4 do Raspberry voltou saudável na imagem ARM64 `hub-activity-d6e1-arm64`, com o novo painel servido e zero reinícios automáticos. A API autenticada confirmou operações nos 30 hubs, com 219 aeronaves vinculadas e 216 com histórico financeiro recente. Chapecó mostrou três aeronaves com amostra e Los Angeles, 15. A base permanente continuou pendente de confirmação individual. Ambas as compras estavam desligadas e o journal tinha zero intenções e zero tentativas.
+
 ## 2026-11-29 — Finalistas revalidados no worker em produção
 
 - Às 15h14 BRT, a leitura autenticada voltou a mostrar CCS–CKY com 1.102/489/431 passageiros diários em Y/J/F, ASM–LHR com 1.652/339/416 e KGL–DKR com 1.221/285/459. Nenhuma aeronave estava na rota ou apta em qualquer das três consultas. Todas tinham aviso de evento e nenhuma linha `Today`. Sem prévia elegível para tarifa ou taxa de abertura.

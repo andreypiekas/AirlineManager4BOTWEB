@@ -47,7 +47,7 @@ from dashboard import snapshot, recent_verified_money, fleet_summary
 from economy import AUTO_GOAL_LABEL, is_auto_goal, load_market, load_market_evidence, load_state
 from i18n import language, t, tip
 from route_registry import RouteRegistry, endpoint
-from hub_registry import HubRegistry
+from hub_registry import HubRegistry, build_hub_operations_view
 from hub_expansion import HubExpansionRegistry
 from engine_catalog import EngineCatalogRegistry
 from hub_aircraft_research import HubAircraftResearchRegistry
@@ -301,7 +301,9 @@ class WebDashboard:
 
     def hubs(self) -> dict:
         """Serve the last game-confirmed inventory without opening Selenium."""
-        report = HubRegistry().snapshot(self.routes())
+        routes = self.routes()
+        report = HubRegistry().snapshot(routes)
+        report["operations"] = build_hub_operations_view(report, routes)
         report["fleet_counts"] = fleet_summary(self.bot.stats())
         return report
 

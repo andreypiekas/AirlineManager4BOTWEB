@@ -15,12 +15,13 @@ from typing import Optional
 
 import paths
 from airport_catalog import game_code
-from route_registry import HOME_HUB_EVIDENCE, RouteRegistry
+from route_registry import HOME_HUB_EVIDENCE, RouteRegistry, endpoint, endpoint_matches
 
 _LOCK = threading.RLock()
 _AIRPORT_ID = re.compile(r"^[0-9]{1,12}$")
 _MAX_ESTIMATE_AGE = 3 * 86400
 _MAX_CATALOG_AGE = 3 * 86400
+_MAX_FLIGHT_SAMPLE_AGE = 86400
 
 
 def _hub_id(value: object) -> str:
@@ -88,6 +89,80 @@ def _home_hub_verification(row: dict, owned_hubs: set[str], now: int) -> dict:
         "verified_at": observed_at if valid_time else None,
         "evidence": evidence if evidence_matches else None,
     }
+
+
+def _current_flight_sample(row: dict, now: float) -> dict | None:
+    """Use only a recent 24-hour sample still bound to this aircraft's route."""
+    sample = row.get("last_24h")
+    if (not isinstance(sample, dict) or sample.get("source") != "game_flight_history"
+            or sample.get("route_correlation") != "observed_endpoints"
+            or sample.get("game_route_id") != row["game_route_id"]
+            or sample.get("route_key") != row.get("route_key")):
+        return None
+    stamp, flights = sample.get("observed_at"), sample.get("flight_count")
+    revenue, margin = sample.get("observed_revenue"), sample.get("estimated_operating_margin")
+    if (type(stamp) not in (int, float) or not 0 <= now - stamp <= _MAX_FLIGHT_SAMPLE_AGE
+            or type(flights) is not int or not 1 <= flights <= 20
+            or type(revenue) is not int or revenue < 0
+            or type(margin) not in (int, float) or not math.isfinite(margin)):
+        return None
+    return {"observed_at": stamp, "flight_count": flights, "observed_revenue": revenue,
+            "estimated_operating_margin": margin}
+
+
+def build_hub_operations_view(inventory: dict, routes: dict, *, now: float | None = None) -> dict:
+    """Display routes touching owned hubs using the current game roster.
+
+    A flight can touch two company hubs. Each card shows its own route activity,
+    while coverage counts each aircraft once. Funding and home-hub evidence use
+    the separate inventory fields.
+    """
+    current = time.time() if now is None else now
+    available = inventory.get("hub_catalog_fresh") is True and routes.get("current_roster_verified") is True
+    complete = available and inventory.get("current_fleet_coverage_verified") is True
+    owned = {hub["id"]: endpoint(hub["id"], code=hub.get("code")) for hub in inventory["hubs"]}
+    by_hub: dict[str, list[dict]] = {hub_id: [] for hub_id in owned}
+    linked, sampled = set(), set()
+    if available:
+        for row in routes["current_relations"]:
+            origin, destination = row.get("origin"), row.get("destination")
+            route_id = row.get("game_route_id")
+            identity = row.get("aircraft_id")
+            if (not identity or identity in linked or row.get("route_data_stale") is not False
+                    or type(route_id) is not int or route_id <= 0 or not row.get("route_key")
+                    or not isinstance(origin, dict) or not isinstance(destination, dict)):
+                continue
+            hubs = set()
+            for terminal in (origin, destination):
+                matches = [hub_id for hub_id, airport in owned.items()
+                           if endpoint_matches(terminal, airport)]
+                if len(matches) == 1:
+                    hubs.add(matches[0])
+            if not hubs:
+                continue
+            linked.add(identity)
+            sample = _current_flight_sample(row, current)
+            if sample is not None:
+                sampled.add(identity)
+            aircraft = {"aircraft_id": identity, "registration": row.get("registration"),
+                        "model": row.get("model"), "origin": origin, "destination": destination,
+                        "flight_sample": sample}
+            for hub_id in hubs:
+                by_hub[hub_id].append(aircraft)
+
+    summary = {}
+    for hub_id, aircraft in by_hub.items():
+        samples = [row["flight_sample"] for row in aircraft if row["flight_sample"] is not None]
+        summary[hub_id] = {
+            "aircraft": aircraft, "aircraft_count": len(aircraft) if complete or aircraft else None,
+            "sampled_aircraft_count": len(samples) if complete or aircraft else None,
+            "observed_revenue": sum(s["observed_revenue"] for s in samples) if samples else None,
+            "estimated_operating_margin": (
+                round(sum(s["estimated_operating_margin"] for s in samples), 2) if samples else None),
+        }
+    return {"status": "complete" if complete else "partial" if available else "unavailable",
+            "observed_at": routes.get("current_roster_observed_at") if available else None,
+            "linked_aircraft_count": len(linked), "sampled_aircraft_count": len(sampled), "hubs": summary}
 
 
 class HubRegistry:
