@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-28 — Causa dos pedidos para Chapecó e desativação da compra legada
+
+- Os logs da revisão `96741e9` confirmaram dois pedidos do fluxo de meta: PP-258 em 27/11 às 16h00min55s BRT e PP-264 em 28/11 às 20h58min28s BRT. Ambos foram A380-800 RR Trent 972 por US$ 215.629.503, 600 assentos de catálogo e opção nativa de entrega `23669243`, associada a Chapecó. O journal de investimentos tinha zero intenções e zero eventos.
+- `save_for_goal()` chama `order_aircraft()` ao atingir o preço do modelo, sem plano de rota, cabine ou ID de entrega. `prepare_order_hub()` então mantém o hub selecionado pelo jogo e a encomenda usa a cabine padrão. A estimativa do mercado usa uma distância genérica por categoria. O planejamento separado de hubs e rotas estava em análise, com zero candidatos avaliados ou elegíveis no ciclo consultado e decisão de não comprar. O ranking não participou dos pedidos.
+- O PP-264 constava no inventário sem rota, com ID de rota zero e sem receita observada. Para o PP-258 em Chapecó–Xangai, a amostra parcial de quatro voos das últimas 24 horas somou US$ 4.744.964 de receita e US$ 3.254.819,15 de margem estimada após combustível e CO₂. A amostra não mede lucro líquido nem demonstra que Chapecó era o melhor hub.
+- Às 22h18 BRT, com autorização do operador, o painel do Raspberry salvou somente `options.autobuy_aircraft=off`. A releitura do painel e do arquivo confirmou a opção desligada, compra planejada desligada e worker em `RUNNING`. Os testes locais de hub, prévia de cabine e passagem do plano foram aprovados. A próxima homologação deve exigir uma rota específica e comparar demanda, tarifa, custos, caixa e vaga antes de enviar o pedido com hub, motor e cabine verificados.
+
 ## 2026-11-28 — Verificação de decolagens no Raspberry
 
 - O log do contêiner registrou o envio geral em modo real às 18h56min17s BRT. As leituras de frota em voo passaram de 216 às 18h48min25s para 223 às 19h00min30s. O comando geral registra o envio e deixa quantidade e confirmação individuais pendentes.
