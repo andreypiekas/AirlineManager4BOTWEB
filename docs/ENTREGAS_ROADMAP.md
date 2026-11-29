@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-29 — Finalistas revalidados no worker em produção
+
+- Às 15h14 BRT, a leitura autenticada voltou a mostrar CCS–CKY com 1.102/489/431 passageiros diários em Y/J/F, ASM–LHR com 1.652/339/416 e KGL–DKR com 1.221/285/459. Nenhuma aeronave estava na rota ou apta em qualquer das três consultas. Todas tinham aviso de evento e nenhuma linha `Today`. Sem prévia elegível para tarifa ou taxa de abertura.
+- O painel confirmou A380-800 com RR Trent 972, saldo bruto de US$ 232.276.254 e worker em execução. A leitura mais recente do inventário naquele momento mostrava 228/228 vagas PAX, zero Parked, nove manutenções e uma entrega. O valor de compromissos em aberto continuava sem evidência de conciliação. A prévia de Caracas com cabine 151/97/85 foi solicitada somente para leitura, mas retornou ocupado. O journal conferiu zero intenções e zero tentativas. Ambas as compras permaneciam desligadas.
+- Às 15h26 BRT, a nova captura tinha oito manutenções e uma entrega, com 228/228 vagas ocupadas e zero Parked. O painel mantinha o último saldo bruto de US$ 232.276.254. O ciclo iniciado por volta de 15h17 ainda não tinha liberado nova janela de consulta. A comparação de margens permanece provisória e a homologação segue pendente. Nenhum pedido enviado.
+
 ## 2026-11-29 — Observação no Chromium do worker e implantação no Raspberry
 
 - O observador anterior tentava abrir outro Chromium no Raspberry. A nova consulta administrativa aceita até três pares de aeroportos e executa na fila autenticada do próprio worker. Confere a companhia antes e depois, relê o detalhe e tenta uma prévia de rota com aeronave identificada. A tarifa e a taxa, quando obtidas, pertencem à aeronave existente consultada. A prévia de encomenda passou a usar a mesma fila no worker normal quando ambas as compras estão desligadas.
