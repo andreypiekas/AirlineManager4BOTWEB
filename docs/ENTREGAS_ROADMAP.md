@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-29 — Capacidade, caixa e nova tentativa de observar os finalistas
+
+- Às 01h05 BRT, o painel autenticado confirmou US$ 223.213.597 de saldo bruto e hangar PAX 227/227. Havia duas manutenções e uma entrega pendentes. Compra legada e planejada desligadas. O saldo bruto já cobria o preço simulado de US$ 216.964.503 de Caracas–Conacri, com compromissos em aberto e zero vagas.
+- A cotação de combustível observada foi de US$ 1.920 por 1.000 lb. Ao substituir somente esse preço no comparativo anterior, as margens estimadas ficaram em US$ 4.774.856/dia em CCS–CKY, US$ 4.768.848/dia em ASM–LHR e US$ 4.765.812/dia em KGL–DKR. A vantagem de Caracas caiu a US$ 6.008/dia sobre Asmara. A comparação preserva a premissa de US$ 150 por 1.000 quotas, a cabine calculada em cada rota e as amostras de demanda diária com aviso de evento. A margem segue provisória e faltam residual, tarifas e taxas nativas.
+- O Chromium isolado iniciou em processo único e expôs o DevTools, mas o ChromeDriver falhou antes da consulta ao jogo. A tentativa direta de leitura em outro perfil temporário ficou sem resposta durante uma interrupção do SSH e do painel. O Chrome local também ficou indisponível. Após o retorno do acesso, a leitura autenticada do Docker mostrou o worker em `RUNNING`, ambas as opções de compra desligadas, zero vagas na última captura e zero intenções e tentativas no journal. Nenhum processo Chromium de observação aparecia na inspeção. Nenhuma prévia homologada e nenhum pedido enviado.
+
 ## 2026-11-28 — Revalidação dos três finalistas do A380 e diagnóstico do observador
 
 - O banco do Raspberry preserva CCS–CKY com 1.102/489/431 passageiros diários, 5.838 km e pista de destino de 10.826 ft. ASM–LHR preserva 1.652/339/416, 5.323 km e 12.799 ft. KGL–DKR preserva 1.221/285/459, 5.561 km e 11.450 ft. As três amostras são de demanda diária Y/J/F com aviso de evento. Não havia detalhe nem cotação nativa correspondente nos registros consultados. Não foi possível confirmar demanda residual, tarifas nem taxa de abertura, portanto a classificação econômica permanece provisória.
