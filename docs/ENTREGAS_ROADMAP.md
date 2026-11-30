@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-30 — Conciliação de A-checks e revalidação de CCS–CKY
+
+- O inventário da manhã mudou em relação aos sete A-checks da madrugada. A captura das 07h48 BRT tinha oito manutenções com rota, e a leitura nativa das 07h51 já mostrava nove manutenções, sem entregas. O hangar PAX tinha 227/229 e Parked seguia em zero.
+- Os logs ligaram quatro A-checks à captura das 07h48, totalizando US$ 31.548.192. PP-148, PP-177 e PP-221 também estavam na conciliação da madrugada. PP-113 apareceu na captura atual, com agendamento de US$ 329.824. PP-125-9 deixou de figurar nessa captura. A saída da lista não comprova o débito. A consulta do Chrome local não abriu porque o processo de automação do Windows falhou com `CreateProcessWithLogonW 1058`. A leitura individual continuou pelo worker autenticado.
+- A captura das 07h57 corroborou nove manutenções com rota e os mesmos quatro valores registrados em log. O resumo de 24 horas mostrou US$ 30.759.409 em despesas, com zero em A/C Orders e taxas de rota. O saldo bruto vivo e o saldo capturado coincidiram em US$ 821.823.351. Os débitos individuais e o caixa livre continuaram sem comprovação.
+- O diagnóstico de CCS–CKY ficou ocupado até 08h00 e a consulta de extrato pela prévia somente leitura ficou ocupada até 08h02. A nova leitura nativa das 08h02 confirmou 227/229 PAX, zero Parked, nove manutenções e zero entregas. O cache seguia sem detalhe ou cotação do par. A autorização de envio era condicional e os requisitos ficaram pendentes. O worker permanecia em `analyze` em G0, com zero intenções e tentativas no journal. Nenhum pedido foi enviado.
+
 ## 2026-11-30 — Vaga e conciliação parcial das manutenções para CCS–CKY
 
 - Na leitura nativa das 00h40 BRT, o hangar PAX marcou 227/228, com zero em Parked, sete manutenções e nenhuma entrega. O saldo vivo era de US$ 523.845.139. O journal de compra tinha zero intenções e zero tentativas.
