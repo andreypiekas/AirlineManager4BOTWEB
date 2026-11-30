@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-30 — Vaga e conciliação parcial das manutenções para CCS–CKY
+
+- Na leitura nativa das 00h40 BRT, o hangar PAX marcou 227/228, com zero em Parked, sete manutenções e nenhuma entrega. O saldo vivo era de US$ 523.845.139. O journal de compra tinha zero intenções e zero tentativas.
+- A auditoria correlacionou as sete matrículas em manutenção e os logs de agendamento mostraram quatro A-checks. PP-125-9, PP-148, PP-177 e PP-221 tinham US$ 417.047, US$ 14.098.890, US$ 8.766.663 e US$ 8.352.815 registrados, respectivamente, totalizando US$ 31.635.415. O resumo nativo de 24 horas registrou US$ 30.275.399 de despesas, com zero em A/C Orders e taxas de rota. O resumo não individualiza a liquidação dos serviços e o log de agendamento não é comprovante de débito. As outras três manutenções ficaram sem valor identificado nessa fonte. O orçamento líquido continuou sem comprovação.
+- Até 00h53 BRT, a consulta autenticada de CCS–CKY retornou ocupado. A captura das 00h48 e o cache estavam sem cotação e sem detalhe vigente do par. A leitura nativa das 00h52 voltou a mostrar 227/228 PAX, zero Parked e sete manutenções sem entregas. O saldo bruto vivo subiu para US$ 541.844.865 e o valor capturado foi US$ 526.054.619. A carteira confirmou zero elegíveis, compromissos sem conciliação e decisão `nao_comprar`. Execução indisponível em G0, journal zerado e nenhum pedido enviado.
+
 ## 2026-11-30 — Implantação da correção do planejador no AM4
 
 - A imagem `airlinemanager4botweb:planner-14fe94b-arm64` foi construída sobre a imagem anterior com o arquivo de `14fe94b` e importações verificadas. A configuração Compose teve backup e somente o serviço AM4 foi recriado. O arquivo em execução passou na conferência de SHA-256, o worker voltou a `RUNNING` e o contêiner ficou `healthy`, com zero reinícios automáticos.
