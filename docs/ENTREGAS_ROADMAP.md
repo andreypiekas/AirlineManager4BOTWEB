@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-30 — Implantação da correção do planejador no AM4
+
+- A imagem `airlinemanager4botweb:planner-14fe94b-arm64` foi construída sobre a imagem anterior com o arquivo de `14fe94b` e importações verificadas. A configuração Compose teve backup e somente o serviço AM4 foi recriado. O arquivo em execução passou na conferência de SHA-256, o worker voltou a `RUNNING` e o contêiner ficou `healthy`, com zero reinícios automáticos.
+- A primeira captura publicada após a implantação, às 00h35 BRT, confirmou as sete aeronaves em manutenção com rota vinculada. O controle produtivo passou a zero aeronaves sem rota. A leitura nativa das 00h27 confirmou hangar PAX 227/228, zero Parked e zero entregas. O saldo vivo e a captura concordaram em US$ 523.845.139, com obrigações ainda sem conciliação e zero elegíveis na carteira.
+- A consulta de CCS–CKY retornou ocupado até 00h38 e o cache do worker estava sem detalhe vigente para o par. Residual, tarifas e taxa ficaram pendentes. O planejamento permaneceu em `analyze` com as duas compras desligadas, G0 e journal com zero intenções e tentativas. Nenhum pedido enviado.
+
 ## 2026-11-30 — Aviões em manutenção com rota no planejador
 
 - O controle `unrouted_aircraft_count` da carteira auditada passou a deduzir as aeronaves em manutenção cujo vínculo individual de rota foi confirmado pelo mesmo ciclo de auditoria. Sem a confirmação de identidade, de contagem ou do vínculo, o cálculo conserva a contagem anterior. As contagens nativas de Routes, Parked e Pending seguem disponíveis na captura para reconciliar a paginação.
