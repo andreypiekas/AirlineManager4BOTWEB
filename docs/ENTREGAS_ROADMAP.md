@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-29 — Revalidação do A380 após a janela do evento
+
+- Às 22h54 BRT, após o fim previsto do Black Friday Cargo Rush, o worker autenticado respondeu HTTP 200 para CCS–CKY, ASM–LHR e KGL–DKR. O aviso de evento deixou de aparecer nos três detalhes. A demanda diária Y/J/F permaneceu em 1.102/489/431, 1.652/339/416 e 1.221/285/459, respectivamente. As três rotas tiveram zero aeronaves em operação e zero aptas. O jogo omitiu `Today` e não abriu prévia de tarifas ou taxa de abertura.
+- A captura nativa das 22h46 confirmou hangar PAX 228/228, zero em Parked e cinco manutenções em Pending, sem entregas. O saldo vivo e a captura coincidiram em US$ 438.681.068 brutos às 22h54. A carteira auditada registrou `hangar_sem_vaga`, compromissos sem conciliação, orçamento líquido ausente, zero elegíveis e decisão `nao_comprar`.
+- Caracas–Conacri permanece líder provisória da simulação anterior. Sem aeronave apta, dados econômicos completos, vaga ou caixa livre confirmado, a prévia de encomenda permaneceu pendente. As duas compras estavam desligadas e o journal manteve zero intenções e zero tentativas. Nenhum pedido enviado.
+
 ## 2026-11-29 — Revalidação após a janela livre do worker
 
 - Às 19h22 BRT, a consulta autenticada no Docker retornou HTTP 200 para CCS–CKY, ASM–LHR e KGL–DKR. As contagens diárias Y/J/F ficaram em 1.102/489/431, 1.652/339/416 e 1.221/285/459. As três rotas tinham aviso de evento, zero aeronaves em operação e zero aptas. `Today` e a prévia nativa de tarifas e taxa de abertura ficaram indisponíveis.
