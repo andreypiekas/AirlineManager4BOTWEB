@@ -581,6 +581,55 @@ def test_summary_certifies_zero_unrouted_and_expires_older_route_scan(tmp_path, 
     assert summary["unrouted_aircraft_control"] is None
 
 
+@pytest.mark.parametrize(("scenario", "unrouted"), [
+    ("assigned_maintenance", 0),
+    ("mixed_parked_and_pending", 2),
+    ("missing_proof", 1),
+    ("different_audit", 1),
+    ("missing_map_assignment", 1),
+    ("active_route_instead_of_pending", 1),
+    ("duplicate_maintenance_id", 2),
+    ("duplicate_aircraft_row", 1),
+])
+def test_summary_excludes_only_proven_maintenance_with_route(tmp_path, monkeypatch, scenario, unrouted):
+    monkeypatch.setattr(paths, "current", lambda: paths.Profile(""))
+    evidence = observations()
+    routes = evidence["routes"]
+    audit = routes["fleet_coverage"]
+    audit["maintenance_with_map_route"] = ["102"]
+    rows = routes["current_relations"]
+    rows[0]["game_route_id"] = 201
+    rows[1].update(game_route_id=0, pending_game_route_id=202)
+    if scenario == "mixed_parked_and_pending":
+        audit.update(total=4, parked=1, pending=2)
+        rows.extend([{"aircraft_id": "103", "game_route_id": 0}, {"aircraft_id": "104", "game_route_id": 0}])
+    elif scenario == "missing_proof":
+        # A pending assignment in an individual row is insufficient by itself.
+        audit.pop("maintenance_with_map_route")
+    elif scenario == "missing_map_assignment":
+        rows[1].pop("pending_game_route_id")
+    elif scenario == "active_route_instead_of_pending":
+        rows[1]["game_route_id"] = 202
+    elif scenario == "duplicate_maintenance_id":
+        audit.update(total=3, pending=2, maintenance_with_map_route=["102", "102"])
+        rows.append({"aircraft_id": "103", "game_route_id": 0})
+
+    snapshot = compose_snapshot(**evidence)
+    captured = snapshot["observations"]
+    if scenario == "different_audit":
+        captured["research_inputs"]["route_report"]["fleet_coverage"]["observed_at"] -= 1
+    elif scenario == "duplicate_aircraft_row":
+        captured["fleet"]["relations"].append(rows[1].copy())
+    snapshot["snapshot_id"] = fingerprint_snapshot(snapshot)
+    path = tmp_path / FILENAME
+    path.write_text(json.dumps(snapshot), encoding="utf-8")
+    summary = snapshot_summary(now=NOW, path=path)
+    assert summary["scopes"]["fleet"] is True
+    assert summary["unrouted_aircraft_control"]["value"] == unrouted
+    assert summary["unrouted_aircraft_control"]["observed_at"] == NOW - 30
+    assert summary["fleet_count"] == audit["total"]
+
+
 def test_summary_binds_global_passenger_hangar_to_capture_and_source_age(tmp_path, monkeypatch):
     from fleet_commitment_observations import SOURCE
 

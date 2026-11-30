@@ -638,6 +638,31 @@ def replay_external_research_page(*, offset=0, expected_fingerprint=None, now=No
         return {**unavailable, "status": "registro_invalido"}
 
 
+def _maintenance_with_route_count(coverage, fleet, route_report):
+    """Count only Pending maintenance with a map assignment in the same audit."""
+    if (coverage.get("native_unrouted_identity_verified") is not True
+            or not isinstance(route_report, dict)
+            or route_report.get("current_fleet_coverage_verified") is not True):
+        return 0
+    audit = route_report.get("fleet_coverage")
+    if (not isinstance(audit, dict) or audit.get("source") != "game_roster_and_route_audit"
+            or audit.get("native_identity_status") != "matched" or not audit.get("native_observation_id")
+            or audit.get("roster_observed_at") != coverage["observed_at"]
+            or audit.get("observed_at") != fleet["observed_at"]
+            or audit.get("total") != coverage["expected_aircraft_count"]
+            or any(audit.get(key) != fleet[key] for key in ("routes", "parked", "pending"))):
+        return 0
+    ids = audit.get("maintenance_with_map_route")
+    if (not isinstance(ids, list) or not 0 < len(ids) <= fleet["pending"]
+            or not all(_game_id(identity) for identity in ids) or len(set(ids)) != len(ids)):
+        return 0
+    rows = _unique_rows(fleet.get("relations"), lambda row: row["aircraft_id"] if _game_id(row.get("aircraft_id")) else None)
+    assigned = {row["aircraft_id"] for row in rows
+                if type(row.get("game_route_id")) is int and row["game_route_id"] == 0
+                and type(row.get("pending_game_route_id")) is int and row["pending_game_route_id"] > 0}
+    return len(ids) if assigned.issuperset(ids) else 0
+
+
 def snapshot_summary(*, now=None, path: Path | None = None):
     """Expose progress and scoped controls without returning aircraft identities."""
     now = time.time() if now is None else now
@@ -659,10 +684,13 @@ def snapshot_summary(*, now=None, path: Path | None = None):
                            and all(type(count) is int and count >= 0 for count in counts)
                            and coverage["expected_aircraft_count"] == sum(counts)
                            and coverage["unrouted_aircraft_count"] == sum(counts[1:]))
+        inputs = observations.get("research_inputs") or {}
+        maintenance_with_route = (_maintenance_with_route_count(coverage, fleet, inputs.get("route_report"))
+                                  if scopes["fleet"] else 0)
         unrouted = ({"source": "game_fleet_scan", "profile_id": snapshot["profile_id"],
                      "snapshot_id": snapshot["snapshot_id"], "verified": True,
                      "observed_at": min(coverage["observed_at"], fleet["observed_at"]),
-                     "value": sum(counts[1:])} if scopes["fleet"] else None)
+                     "value": sum(counts[1:]) - maintenance_with_route} if scopes["fleet"] else None)
         commitments = observations.get("fleet_commitments") or {}
         hangar = (_hangar(commitments.get("passenger_hangar"))
                   if commitments.get("source") == HANGAR_SOURCE

@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-30 — Aviões em manutenção com rota no planejador
+
+- O controle `unrouted_aircraft_count` da carteira auditada passou a deduzir as aeronaves em manutenção cujo vínculo individual de rota foi confirmado pelo mesmo ciclo de auditoria. Sem a confirmação de identidade, de contagem ou do vínculo, o cálculo conserva a contagem anterior. As contagens nativas de Routes, Parked e Pending seguem disponíveis na captura para reconciliar a paginação.
+- Passaram 269 testes dirigidos, incluindo os casos de manutenção com rota, frota mista, prova ausente, vínculo divergente e IDs repetidos. A checagem Ruff passou. Na imagem ARM64 usada pelo AM4, um contêiner isolado sem rede confirmou o controle nos três casos de ensaio. A cópia da captura de produção usada no ensaio tinha cobertura de frota parcial e não forneceu um controle de aeronaves sem rota para comparação.
+- Até 00h18 BRT, o diagnóstico autenticado para CCS–CKY, ASM–LHR e KGL–DKR retornou ocupado. Os registros locais do worker não tinham detalhes vigentes ou cotações nativas para esses pares. A leitura nativa válida do hangar mostrou uma vaga (227/228), zero em Parked e sete manutenções. O saldo vivo informou US$ 513.401.211 e a captura das 00h14 registrou US$ 499.533.954. A carteira retornou zero elegíveis e caixa livre ausente, com compromissos a conciliar. Caracas–Conacri continua líder provisória. O ensaio usou um contêiner separado. Execução indisponível em G0, journal zerado e nenhum pedido enviado.
+
 ## 2026-11-30 — Liberação de vaga e disponibilidade do A380
 
 - A captura nativa das 23h40 BRT confirmou hangar PAX 228/228, zero em Parked e sete em manutenção, sem entregas. O Docker confirmou `options.auto_hangar=off` e as compras legada e planejada desligadas. A consulta das três rotas ficou condicionada à liberação de vaga.
