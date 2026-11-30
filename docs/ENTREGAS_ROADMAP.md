@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-11-30 — Liberação de vaga e disponibilidade do A380
+
+- A captura nativa das 23h40 BRT confirmou hangar PAX 228/228, zero em Parked e sete em manutenção, sem entregas. O Docker confirmou `options.auto_hangar=off` e as compras legada e planejada desligadas. A consulta das três rotas ficou condicionada à liberação de vaga.
+- Às 23h51–23h52 BRT, o painel passou a mostrar uma vaga e a leitura de frota passou a 227 aeronaves, com zero em Parked. O saldo bruto observado foi de US$ 472.207.788. A captura auditada ainda trazia o hangar anterior e os compromissos a conciliar. A consulta aos três finalistas entrou em repetição até a janela livre do worker.
+- A leitura nativa das 23h52 de 29/11 confirmou hangar 227/228. A captura publicada no ciclo seguinte conciliou a vaga. Às 00h01 de 30/11, o saldo vivo e a captura coincidiram em US$ 482.047.106 brutos. A carteira auditada voltou a `nao_comprar` com zero elegíveis e caixa livre ausente, por falta de conciliação dos compromissos.
+- A revisão do fluxo confirmou que a pesquisa compara combinações de hub, rota, modelo, motor e cabine antes da compra. `A/C capable` serve à prévia de uma aeronave existente e não mede a necessidade da rota. A carteira auditada considera toda a soma de Parked e Pending como frota sem rota ao aplicar o bloqueio `aeronaves_sem_rota_a_resolver`. O próximo ajuste desse controle deve usar o vínculo individual para distinguir manutenção de aeronave realmente sem rota, preservando a comprovação de caixa, tarifas e taxas. O executor assistido é separado e o ciclo normal publica a análise.
+- A leitura nativa das 00h05 confirmou novamente uma vaga, zero Parked, sete manutenções e zero entregas. O operador informou que ainda não há aeronave a caminho de ficar em Parked nos três hubs. O worker retornou ocupado nas novas tentativas até 00h08. A política produtiva confirmou planejamento em `analyze`, execução indisponível em G0 e os dois fluxos de compra desligados. O journal permaneceu zerado e nenhum pedido foi enviado.
+
 ## 2026-11-29 — Revalidação do A380 após a janela do evento
 
 - Às 22h54 BRT, após o fim previsto do Black Friday Cargo Rush, o worker autenticado respondeu HTTP 200 para CCS–CKY, ASM–LHR e KGL–DKR. O aviso de evento deixou de aparecer nos três detalhes. A demanda diária Y/J/F permaneceu em 1.102/489/431, 1.652/339/416 e 1.221/285/459, respectivamente. As três rotas tiveram zero aeronaves em operação e zero aptas. O jogo omitiu `Today` e não abriu prévia de tarifas ou taxa de abertura.
