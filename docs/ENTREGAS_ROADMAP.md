@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Aba `🏛️ Legado` em Parâmetros, validação real de performance e limpeza de imagens Docker (`melhorias120-legado-arm64`)
+
+- Movidos todos os parâmetros legados/experimentais (`autobuy_aircraft`, `save_for_goal`, `goal_invest`, `goal_model`, `aircraft_model`, `aircraft_max_price`, `experimental_id_batch_depart`) para a nova 6ª aba visual **`🏛️ Legado`** em `03/ Parâmetros` (`assets/web/js/cockpit120.js`, `?v=20261203d` em `assets/web/index.html`), deixando `✈️ Aeronaves`, `⚙️ Opções` e `06/ Compra de Aeronaves` limpos e focados no fluxo atual (mantendo `settings_schema.TABS` intacto para compatibilidade com desktop e `test_interface_v2.py`).
+- **Performance validada ao vivo nos logs do Raspberry Pi 4:** decolagem passou a disparar em **+1 min 37 s** (antes +7 min 22 s), ciclo completo com pesquisa caiu de **7 min 40 s para 3 min 13 s** (e ~1 min 50 s nos ciclos sem pesquisa), escalas caíram de **~283 s para 0,211 s**, CPU caiu de **121–131% para ~51%** (RAM 481 MiB) e `/api/investment/screening` em cache responde em **10 ms**.
+- Validado em **Chrome headless real** com 0 erros de console nas 6 abas de `#parameters`, `#purchase` e `#hubs`, além de 20 testes pytest (`test_interface_v2.py` + `test_melhorias_120.py`). Implantada `airlinemanager4botweb:melhorias120-legado-arm64` somente no serviço `am4bot` (`healthy`, 0 reinícios, SHA-256 conferido) e removidas 14 tags antigas não utilizadas de `airlinemanager4botweb:*` no Docker/Portainer (preservando a imagem ativa e 1 imagem de rollback `melhorias120-ui-fast4-arm64`).
+
 ## 2026-12-03 — Correção do payload de salvamento da Central de Compra (`melhorias120-ui-fast4-arm64`)
 
 - Corrigido em `assets/web/js/cockpit120.js` o envio de `POST /api/investment/policy` para incluir exclusivamente os 18 campos editáveis exigidos pelo backend (removendo campos somente-leitura de `InvestmentPolicy.report()`), removido o marcador duplicado do `<summary>` de ajustes avançados e atualizado *cache-busting* para `?v=20261203c` em `assets/web/index.html`.

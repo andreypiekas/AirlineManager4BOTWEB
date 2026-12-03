@@ -1,5 +1,19 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Aba dedicada `🏛️ Legado` em Parâmetros, validação real de performance e limpeza de imagens Docker (`melhorias120-legado-arm64`)
+
+- **Separação completa do fluxo legado (`assets/web/js/cockpit120.js`, `assets/web/index.html`):**
+  - Criada a 6ª aba visual **`🏛️ Legado`** dentro de `03/ Parâmetros` reunindo: Compra Legada de Aeronaves (`autobuy_aircraft`, `save_for_goal`, `goal_invest`), Modelos & Preço do Modo Legado (`goal_model`, `aircraft_model`, `aircraft_max_price`) e Opções Experimentais (`experimental_id_batch_depart`), mantendo 100% de compatibilidade de salvamento via `/api/settings`.
+  - Aba `✈️ Aeronaves` ficou limpa (atalho para `06/ Compra de Aeronaves` + `⚙️ Motorização & Catálogo`), `⚙️ Opções` sem opções experimentais e `06/ Compra de Aeronaves` sem o toggle legado (exibindo alerta condicional com botão 1-clique somente se a compra legada estiver ligada).
+  - Atualizado *cache-busting* para `?v=20261203d`.
+- **Validação real de performance medida no Raspberry Pi 4 (logs vivos):**
+  - Tempo até decolagem caiu de **+7 min 22 s para +1 min 37 s** (~4,5× mais rápido).
+  - Seleção de escalas caiu de **~283 s para 0,211 s**; etapa final completa (escalas + ingestão + finanças + staff) fechou em **20 s**.
+  - Ciclo completo com pesquisa caiu de **~7 min 40 s para 3 min 13 s** (e ciclos intermediários sem pesquisa rodam em ~1 min 50 s); CPU do `am4bot` caiu de **121–131% para ~51%**, RAM estável em **481 MiB**; `/api/investment/screening` em cache em **0,010 s** (10 ms).
+- **Validação Chrome real + limpeza no Portainer/Docker:**
+  - Chrome headless validou todas as 6 abas de Parâmetros (incluindo `🏛️ Legado`), `#purchase` (salvamento HTTP 200) e `#hubs` com **0 erros de console JS**; `node --check` e 20 testes pytest aprovados.
+  - Implantada `airlinemanager4botweb:melhorias120-legado-arm64` no Raspberry Pi e removidas as 14 tags antigas não utilizadas de `airlinemanager4botweb:*` (mantendo apenas a imagem ativa + 1 rollback `melhorias120-ui-fast4-arm64`, sem tocar em nenhum outro serviço).
+
 ## 2026-12-03 — Correção do salvamento da política na Central de Compra (`melhorias120-ui-fast4-arm64`)
 
 - **Causa raiz corrigida em `assets/web/js/cockpit120.js` e `assets/web/index.html`:**

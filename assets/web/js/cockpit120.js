@@ -104,27 +104,17 @@
     ],
     Aeronaves: [
       {
-        title: "🎯 Estratégia & Modelo (Fluxo Legado)",
-        sub: "Modelo-alvo e compras intermediárias do modo legado",
-        keys: ["save_for_goal", "goal_invest", "purchase_strategy", "goal_model", "aircraft_model", "aircraft_max_price"],
-      },
-      {
         title: "⚙️ Motorização & Catálogo",
-        sub: "Escolha do motor e coleta somente leitura",
-        keys: ["engine_strategy", "engine_name", "collect_engine_catalog", "engine_models_per_cycle"],
-      },
-      {
-        title: "⚠️ Compra Legada Automática",
-        sub: "Mantenha desligada ao usar a nova Central de Compra (G3)",
+        sub: "Preferência de motor e pesquisa somente leitura de variantes",
         wide: true,
-        keys: ["autobuy_aircraft"],
+        keys: ["engine_strategy", "engine_name", "collect_engine_catalog", "engine_models_per_cycle"],
       },
     ],
     Opções: [
       {
         title: "🛫 Decolagens & Proteção de Rotas",
         sub: "Controle de despacho e bloqueio de duplicidades",
-        keys: ["auto_depart", "block_duplicate_departures", "selective_depart", "experimental_id_batch_depart"],
+        keys: ["auto_depart", "block_duplicate_departures", "selective_depart"],
       },
       {
         title: "⛽ Abastecimento, Marketing & Tarefas",
@@ -169,9 +159,16 @@
     ],
   };
 
+  const LEGACY_KEYS = new Set([
+    "autobuy_aircraft", "save_for_goal", "goal_invest",
+    "purchase_strategy", "goal_model", "aircraft_model", "aircraft_max_price",
+    "experimental_id_batch_depart",
+  ]);
+
   function getActiveSettingsTabKey() {
     const active = document.querySelector("#tabs button.on");
     if (!active) return "";
+    if (active.id === "c120LegacyTabBtn") return "Legado";
     const txt = (active.textContent || "").trim();
     if (txt.includes("Mercado") || txt.includes("Market")) return "Mercado";
     if (txt.includes("Frota") || txt.includes("Fleet")) return "Frota";
@@ -237,10 +234,216 @@
     }
 
     let reorganizing = false;
+
+    async function renderLegacyTab() {
+      reorganizing = true;
+      try {
+        const tabsBar = document.getElementById("tabs");
+        if (tabsBar) {
+          for (const b of Array.from(tabsBar.querySelectorAll("button"))) {
+            const isLeg = b.id === "c120LegacyTabBtn";
+            b.classList.toggle("on", isLeg);
+            b.setAttribute("aria-selected", String(isLeg));
+          }
+        }
+        panel.textContent = "";
+        panel.appendChild(el("p", "c120-card-sub", "Carregando parâmetros legados..."));
+        const data = await fetchJson("/api/settings");
+        const findSwitch = k => {
+          for (const tab of (data.tabs || [])) {
+            const s = (tab.switches || []).find(x => x.key === k);
+            if (s) return s;
+          }
+          return null;
+        };
+        const findField = k => {
+          for (const tab of (data.tabs || [])) {
+            const f = (tab.fields || []).find(x => x.key === k);
+            if (f) return f;
+          }
+          return null;
+        };
+        const findText = k => (data.text || []).find(x => x.key === k) || null;
+
+        const grid = el("div", "c120-param-grid");
+
+        const callout = el("div", "c120-param-callout");
+        const left = el("div");
+        left.appendChild(el("strong", "", "🏛️ Fluxo Legado & Opções Experimentais"));
+        left.appendChild(el("span", "",
+          "Mantido apenas por compatibilidade. Para configurar e comprar aeronaves no modo atual (G3), use 06/ Compra de Aeronaves."));
+        const goBtn = el("button", "c120-btn c120-btn-primary", "Ir para Compra de Aeronaves →");
+        goBtn.type = "button";
+        goBtn.addEventListener("click", () => { location.hash = "#purchase"; });
+        callout.appendChild(left);
+        callout.appendChild(goBtn);
+        grid.appendChild(callout);
+
+        const statusMsg = el("div", "c120-status-msg", "");
+        function makeSwitchRow(meta) {
+          if (!meta) return null;
+          const row = el("div", "row");
+          const lab = el("label");
+          lab.textContent = meta.label;
+          if (meta.help) lab.appendChild(el("small", "c120-row-help", meta.help));
+          const sw = el("label", "switch");
+          sw.id = "f_" + meta.key;
+          const inp = el("input");
+          inp.type = "checkbox";
+          inp.checked = Boolean(meta.value);
+          inp.addEventListener("change", async () => {
+            inp.disabled = true;
+            statusMsg.className = "c120-status-msg";
+            statusMsg.textContent = "Salvando " + meta.label + "...";
+            try {
+              await postJson("/api/settings", { options: { [meta.key]: inp.checked } });
+              statusMsg.className = "c120-status-msg ok";
+              statusMsg.textContent = "Salvo: " + meta.label + " · " + (inp.checked ? "Ativado" : "Desativado");
+            } catch (err) {
+              inp.checked = !inp.checked;
+              statusMsg.className = "c120-status-msg err";
+              statusMsg.textContent = "Erro ao salvar: " + err.message;
+            } finally {
+              inp.disabled = false;
+            }
+          });
+          sw.appendChild(inp);
+          sw.appendChild(document.createElement("span"));
+          row.appendChild(lab);
+          row.appendChild(sw);
+          return row;
+        }
+
+        // Card 1: Legacy Aircraft Switches & Strategy
+        const cardBuy = el("section", "c120-param-card");
+        const h1 = el("div", "c120-param-head");
+        const h1Wrap = el("div");
+        h1Wrap.appendChild(el("h3", "", "⚠️ Compra Legada de Aeronaves"));
+        h1Wrap.appendChild(el("span", "c120-param-sub", "Fluxo automático antigo (mantenha desligado ao usar G3)"));
+        h1.appendChild(h1Wrap);
+        cardBuy.appendChild(h1);
+        for (const key of ["autobuy_aircraft", "save_for_goal", "goal_invest"]) {
+          const r = makeSwitchRow(findSwitch(key));
+          if (r) cardBuy.appendChild(r);
+        }
+
+        // Card 2: Legacy Model & Price Values
+        const cardModels = el("section", "c120-param-card");
+        const h2 = el("div", "c120-param-head");
+        const h2Wrap = el("div");
+        h2Wrap.appendChild(el("h3", "", "🎯 Modelos & Preço do Modo Legado"));
+        h2Wrap.appendChild(el("span", "c120-param-sub", "Meta legada, modelo fixo e teto sem meta"));
+        h2.appendChild(h2Wrap);
+        cardModels.appendChild(h2);
+
+        const dl = el("datalist");
+        dl.id = "c120LegacyModels";
+        for (const name of (data.aircraft_options || [])) {
+          const opt = document.createElement("option");
+          opt.value = name;
+          dl.appendChild(opt);
+        }
+        cardModels.appendChild(dl);
+
+        const legacyInputs = {};
+        for (const [kind, key, isNum] of [
+          ["text", "goal_model", false],
+          ["text", "aircraft_model", false],
+          ["settings", "aircraft_max_price", true],
+        ]) {
+          const meta = kind === "text" ? findText(key) : findField(key);
+          if (!meta) continue;
+          const row = el("div", "row");
+          const lab = el("label");
+          lab.htmlFor = "legacy_" + key;
+          lab.textContent = meta.label;
+          if (meta.help) lab.appendChild(el("small", "c120-row-help", meta.help));
+          const inp = el("input");
+          inp.id = "legacy_" + key;
+          inp.type = isNum ? "number" : "text";
+          if (!isNum) inp.setAttribute("list", "c120LegacyModels");
+          inp.value = meta.value ?? "";
+          legacyInputs[key] = { kind, inp, isNum };
+          row.appendChild(lab);
+          row.appendChild(inp);
+          cardModels.appendChild(row);
+        }
+
+        // Card 3: Experimental Options
+        const cardExp = el("section", "c120-param-card is-wide");
+        const h3 = el("div", "c120-param-head");
+        const h3Wrap = el("div");
+        h3Wrap.appendChild(el("h3", "", "🧪 Opções Experimentais"));
+        h3Wrap.appendChild(el("span", "c120-param-sub", "Recursos experimentais isolados da operação principal"));
+        h3.appendChild(h3Wrap);
+        cardExp.appendChild(h3);
+        const expRow = makeSwitchRow(findSwitch("experimental_id_batch_depart"));
+        if (expRow) cardExp.appendChild(expRow);
+
+        grid.appendChild(cardBuy);
+        grid.appendChild(cardModels);
+        grid.appendChild(cardExp);
+
+        const footer = el("div", "c120-param-footer");
+        const saveLegacyBtn = el("button", "c120-btn c120-btn-primary", "💾 Salvar valores legados");
+        saveLegacyBtn.type = "button";
+        saveLegacyBtn.addEventListener("click", async () => {
+          saveLegacyBtn.disabled = true;
+          statusMsg.className = "c120-status-msg";
+          statusMsg.textContent = "Salvando parâmetros legados...";
+          try {
+            const payload = { settings: {}, text: {} };
+            for (const [k, item] of Object.entries(legacyInputs)) {
+              if (item.isNum) payload.settings[k] = parseInt(item.inp.value || "0", 10) || 0;
+              else payload.text[k] = item.inp.value.trim();
+            }
+            await postJson("/api/settings", payload);
+            statusMsg.className = "c120-status-msg ok";
+            statusMsg.textContent = "Parâmetros legados salvos com sucesso!";
+          } catch (err) {
+            statusMsg.className = "c120-status-msg err";
+            statusMsg.textContent = "Erro ao salvar: " + err.message;
+          } finally {
+            saveLegacyBtn.disabled = false;
+          }
+        });
+        footer.appendChild(saveLegacyBtn);
+        footer.appendChild(statusMsg);
+
+        panel.textContent = "";
+        panel.appendChild(grid);
+        panel.appendChild(footer);
+        panel.dataset.c120Organized = "1";
+        if (searchInput) {
+          searchInput.value = "";
+          applySettingsFilter(panel, "", countLabel);
+        }
+      } catch (err) {
+        panel.textContent = "";
+        panel.appendChild(el("p", "c120-status-msg err", "Erro ao carregar aba Legado: " + err.message));
+      } finally {
+        reorganizing = false;
+      }
+    }
+
+    function ensureLegacyTabButton() {
+      const tabsBar = document.getElementById("tabs");
+      if (!tabsBar || document.getElementById("c120LegacyTabBtn")) return;
+      const btn = el("button", "", "🏛️ Legado");
+      btn.type = "button";
+      btn.id = "c120LegacyTabBtn";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", "false");
+      btn.addEventListener("click", () => { renderLegacyTab(); });
+      tabsBar.appendChild(btn);
+    }
+
     function reorganizePanel() {
+      ensureLegacyTabButton();
       if (reorganizing) return;
       if (panel.dataset.c120Organized === "1") return;
       const tabKey = getActiveSettingsTabKey();
+      if (tabKey === "Legado") return;
       const groupDefs = PARAM_GROUPS[tabKey];
       if (!groupDefs) return;
 
@@ -280,7 +483,7 @@
           const left = el("div");
           left.appendChild(el("strong", "", "🛒 Nova Compra de Aeronaves (Assistida G3 / Política)"));
           left.appendChild(el("span", "",
-            "Configure teto de gasto, modelo, aviso no Telegram e compre passo a passo com conferência real no jogo em um só lugar."));
+            "Configure teto de gasto, modelo, aviso no Telegram e compre passo a passo em um só lugar. Opções da compra antiga foram movidas para a aba 🏛️ Legado."));
           const goBtn = el("button", "c120-btn c120-btn-primary", "Abrir Central de Compra →");
           goBtn.type = "button";
           goBtn.addEventListener("click", () => { location.hash = "#purchase"; });
@@ -324,19 +527,17 @@
             telegramTestBtn.style.marginTop = "10px";
             card.appendChild(telegramTestBtn);
           }
-          if (tabKey === "Aeronaves" && def.keys.includes("goal_model") && hints[0]) {
-            card.appendChild(hints[0]);
-          }
-          if (tabKey === "Aeronaves" && def.keys.includes("engine_strategy") && hints[1]) {
-            card.appendChild(hints[1]);
+          if (tabKey === "Aeronaves" && def.keys.includes("engine_strategy") && hints.length) {
+            card.appendChild(hints[hints.length - 1]);
           }
           grid.appendChild(card);
         }
 
-        // Any remaining ungrouped rows go into a clean "Outros" card so nothing is ever lost
+        // Any remaining non-legacy ungrouped rows go into "Outros" so nothing active is ever lost.
+        // Legacy rows are intentionally omitted here because they live in the dedicated 🏛️ Legado tab.
         const leftovers = [];
         for (const [k, row] of rowsByKey.entries()) {
-          if (!placed.has(k)) leftovers.push(row);
+          if (!placed.has(k) && !LEGACY_KEYS.has(k)) leftovers.push(row);
         }
         for (const row of extraRows) leftovers.push(row);
         if (leftovers.length) {
@@ -364,6 +565,12 @@
       } finally {
         reorganizing = false;
       }
+    }
+
+    const tabsEl = document.getElementById("tabs");
+    if (tabsEl) {
+      const tabsObs = new MutationObserver(() => ensureLegacyTabButton());
+      tabsObs.observe(tabsEl, { childList: true });
     }
 
     const panelObs = new MutationObserver(() => {
@@ -517,8 +724,33 @@
     const tPlanning = makeToggle("pOptPlanning", "Habilitar planejamento inteligente", "Analisa caixa, hangar e melhores rotas");
     const tNewBuy = makeToggle("pOptNewBuy", "Permitir compras pela nova política", "Libera compra assistida/autônoma conforme gate");
     const tTelegram = makeToggle("pOptTelegramAircraft", "📨 Avisar no Telegram ao comprar", "Envia modelo, matrícula, rota e custo");
-    const tLegacy = makeToggle("pOptLegacyBuy", "⚠️ Compra legada antiga", "Recomendado manter DESLIGADA para evitar conflito");
     cfgCard.appendChild(togglesGrid);
+
+    const legacyAlert = el("div", "c120-param-callout");
+    legacyAlert.hidden = true;
+    legacyAlert.style.marginBottom = "12px";
+    const legacyAlertText = el("div");
+    legacyAlertText.appendChild(el("strong", "", "⚠️ Compra legada automática está ATIVADA"));
+    legacyAlertText.appendChild(el("span", "", "Desative para evitar conflito com a nova política (ou gerencie em Parâmetros → Legado)."));
+    const btnDisableLegacy = el("button", "c120-btn c120-btn-danger c120-btn-sm", "Desligar compra legada");
+    btnDisableLegacy.type = "button";
+    btnDisableLegacy.addEventListener("click", async () => {
+      btnDisableLegacy.disabled = true;
+      try {
+        await postJson("/api/settings", { options: { autobuy_aircraft: false } });
+        legacyAlert.hidden = true;
+        cfgMsg.className = "c120-status-msg ok";
+        cfgMsg.textContent = "Compra legada desativada.";
+      } catch (err) {
+        cfgMsg.className = "c120-status-msg err";
+        cfgMsg.textContent = "Falha ao desativar legado: " + err.message;
+      } finally {
+        btnDisableLegacy.disabled = false;
+      }
+    });
+    legacyAlert.appendChild(legacyAlertText);
+    legacyAlert.appendChild(btnDisableLegacy);
+    cfgCard.appendChild(legacyAlert);
 
     // Collapsible Advanced Box (hides complex weights & hub thresholds by default!)
     const advDetails = el("details", "c120-advanced-box");
@@ -793,7 +1025,7 @@
         fEngine.inp.value = findText("engine_preference") || "default";
         fReserve.inp.value = findNum("cash_reserve");
         tTelegram.checked = findOpt("telegram_aircraft");
-        tLegacy.checked = findOpt("autobuy_aircraft");
+        legacyAlert.hidden = !findOpt("autobuy_aircraft");
 
         modelDatalist.textContent = "";
         for (const name of (settingsData.aircraft_options || [])) {
@@ -938,7 +1170,6 @@
           settings: { cash_reserve: Math.max(0, parseInt(fReserve.inp.value || "100000", 10) || 0) },
           options: {
             telegram_aircraft: Boolean(tTelegram.checked),
-            autobuy_aircraft: Boolean(tLegacy.checked),
           },
           text: {
             goal_model: (fModel.inp.value || "auto").trim(),
