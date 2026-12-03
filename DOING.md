@@ -1,5 +1,13 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Proteção de primeiro acesso em modo `headless` sem credenciais
+
+- **Inicialização segura em máquina nova (`src/bot.py`):**
+  - Adicionado `_has_saved_session()` e flag `_awaiting_credentials`: quando `headless = on` e ainda não há credenciais salvas em `secrets.ini` nem sessão persistente em `chrome_session`, `Bot._run()` não abre o Chromium em vão nem entra em `BotState.ERROR` / loop de reinício do `AutoRestart` — registra aviso claro apontando para **`03/ Parâmetros → 🔐 Conta & Acesso`** e permanece limpo em `IDLE`.
+  - Em `Bot._login()` (e `_ensure_session()`), recarrega `secrets.ini` antes de autenticar; se a sessão salva tiver expirado e não houver credenciais em modo `headless`, retorna imediatamente para `IDLE` sem ficar 5 minutos travado esperando login manual em janela invisível (mantendo 100% da restauração de sessão quando válida e do login manual quando `headless = off`).
+- **Orientação na UI (`src/web.py`):** ao salvar o login pela aba `🔐 Conta & Acesso` com o bot parado, a mensagem de confirmação orienta a clicar em **Iniciar** no topo do painel.
+- **Validação:** novo teste unitário `test_headless_without_credentials_or_session_waits_cleanly_in_idle` em `tests/test_melhorias_120.py`, `ruff check`, `compileall` e smoke test ao vivo em perfil zerado (`bot.start()` → `IDLE` imediato + `WebDashboard` HTTP `200`).
+
 ## 2026-12-03 — Sincronização das configurações operacionais do bot em `config/defaults.ini` para a `main`
 
 - **Padrões atualizados em `config/defaults.ini` (e `src/settings_schema.py`):**

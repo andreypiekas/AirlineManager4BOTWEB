@@ -786,3 +786,49 @@ def test_account_credentials_and_telegram_chat_discovery(isolated_profile, monke
         assert exc.value.code == 403
     finally:
         dash.stop()
+
+
+def test_headless_without_credentials_or_session_waits_cleanly_in_idle(isolated_profile, monkeypatch):
+    import bot as bot_module
+    from bot import Bot, BotState
+    from supervisor import AutoRestart
+
+    cfg = AppConfig()
+    cfg.set("options", "headless", "on")
+    cfg.set("options", "keep_session", "on")
+    cfg.set("settings", "login_timeout", "300")
+
+    # 1. Brand-new profile (no credentials, no saved chrome_session): never spawns Chromium, stays IDLE.
+    created = []
+    monkeypatch.setattr(bot_module, "create_driver", lambda **kw: created.append(kw))
+    worker = Bot(cfg)
+    worker._run()
+    assert created == []
+    assert worker.state is BotState.IDLE
+    assert worker._awaiting_credentials is True
+    assert AutoRestart().tick(False, worker.state, True) is False
+
+    # 2. Existing chrome_session dir with expired session + headless + no credentials: returns fast to IDLE.
+    session_dir = bot_module.chrome_session_path()
+    session_dir.mkdir(parents=True, exist_ok=True)
+    (session_dir / "Cookies").write_text("stale", encoding="utf-8")
+
+    class _DummyDriver:
+        def quit(self):
+            return None
+
+    monkeypatch.setattr(bot_module, "create_driver", lambda **kw: _DummyDriver())
+    worker2 = Bot(cfg)
+    monkeypatch.setattr(worker2, "_is_logged_in", lambda timeout=5: False)
+    started = time.monotonic()
+    worker2._run()
+    elapsed = time.monotonic() - started
+    assert elapsed < 5.0
+    assert worker2.state is BotState.IDLE
+    assert worker2._awaiting_credentials is True
+
+    # 3. Existing chrome_session dir with valid restored session: logs in normally without credentials.
+    worker3 = Bot(cfg)
+    monkeypatch.setattr(worker3, "_is_logged_in", lambda timeout=5: True)
+    assert worker3._login() is True
+    assert worker3._awaiting_credentials is False

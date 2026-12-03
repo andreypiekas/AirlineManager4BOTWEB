@@ -150,6 +150,7 @@ class Stats:
 class Bot:
     _observation_only = False
     _wait_for_login = False
+    _awaiting_credentials = False
     _RESEARCH_INTERVAL_SECONDS = 600.0
 
     def __init__(self, config: AppConfig, *, observation_only: bool = False, wait_for_login: bool = False):
@@ -178,6 +179,7 @@ class Bot:
         self._step_started_at: Optional[float] = None
         self._browser_started_at: Optional[float] = None
         self._consecutive_soft_errors = 0
+        self._awaiting_credentials = False
         self._thread: Optional[threading.Thread] = None
         self.history = PriceHistory()
         self._dry_windows: dict[str, int] = {}
@@ -703,12 +705,23 @@ class Bot:
         self._save_state()
 
     # ------------------------------------------------------------------ main loop
+    @staticmethod
+    def _has_saved_session() -> bool:
+        """Return True when the persistent Chrome profile directory already has session files."""
+        session_dir = chrome_session_path()
+        try:
+            return session_dir.is_dir() and any(session_dir.iterdir())
+        except OSError:
+            return False
+
     def _run(self) -> None:
         locks = ExitStack()
+        self._awaiting_credentials = False
         try:
             self.state = BotState.STARTING
             url = self.config.get("app", "url", "https://www.airlinemanager.com/")
             keep_session = self.config.get_bool("options", "keep_session")
+            headless = not self._wait_for_login and self.config.get_bool("options", "headless")
             if self._observation_only:
                 if not keep_session:
                     raise RuntimeError("A observação exige o perfil Chrome persistente do worker.")
@@ -716,6 +729,14 @@ class Bot:
             else:
                 self.config.reload_secrets()
                 self.telegram = Telegram(*self.config.telegram)
+                username, password = self.config.credentials
+                if headless and not (username and password) and not (keep_session and self._has_saved_session()):
+                    self._awaiting_credentials = True
+                    log_login.warning(
+                        "Aguardando credenciais do jogo: configure e-mail e senha em Parâmetros → Conta & Acesso "
+                        "(ou config/secrets.ini) e clique em Iniciar — ou desative o modo invisível para login manual."
+                    )
+                    return
                 if self.config.get_bool("options", "telegram") and not self.telegram.enabled:
                     log_telegram.info("As notificações estão ativadas, mas faltam bot_token / chat_id em config/secrets.ini.")
                 self.notify(f"🟢 <b>Bot iniciado</b>{' (simulação)' if self.dry_run else ''}",
@@ -729,7 +750,7 @@ class Bot:
             self.driver = create_driver(
                 url=url,
                 keep_session=keep_session,
-                headless=not self._wait_for_login and self.config.get_bool("options", "headless"),
+                headless=headless,
             )
             self._browser_started_at = time.time()
             self._consecutive_soft_errors = 0
@@ -739,10 +760,14 @@ class Bot:
                     return
                 self._require_observation_session()
             elif not self._login():
+                if self._awaiting_credentials:
+                    return
                 raise RuntimeError("O login falhou ou excedeu o tempo limite")
             self.state = BotState.RUNNING
             while not self._stop.is_set():
                 self._cycle()
+                if self._awaiting_credentials:
+                    return
                 if self._stop.is_set():
                     break
                 if not self._observation_only:
@@ -762,6 +787,8 @@ class Bot:
                     self._browser_started_at = time.time()
                     self._consecutive_soft_errors = 0
                     if not self._login():
+                        if self._awaiting_credentials:
+                            return
                         raise RuntimeError("Falha ao reautenticar após reciclagem preventiva do navegador.")
                 self._sleep_until_next_cycle()
         except Exception as exc:  # noqa: BLE001 - every failure must reach the GUI log
@@ -800,6 +827,8 @@ class Bot:
             self._observation_cycle()
             return
         self._ensure_session()
+        if self._awaiting_credentials is True:
+            return
         if not self.dry_run:
             from assisted_aircraft_order import reconcile_submitted_aircraft
 
@@ -1229,6 +1258,8 @@ class Bot:
         self.state = BotState.LOGGING_IN
         self.driver.get(self.config.get("app", "url", "https://www.airlinemanager.com/"))
         if not self._login():
+            if self._awaiting_credentials:
+                return
             raise RuntimeError("Não foi possível realizar login novamente")
         self.state = BotState.RUNNING
 
@@ -1238,6 +1269,7 @@ class Bot:
             log_login.info("Sessão já iniciada (restaurada).")
             return True
 
+        self.config.reload_secrets()
         username, password = self.config.credentials
         timeout = max(30, self.config.get_int("settings", "login_timeout", 300))
 
@@ -1251,6 +1283,13 @@ class Bot:
                 self.pause()
                 self.click_element(remember)  # styled checkbox: the input itself is not clickable
             self._click(self._sel("login_submit"))
+        elif not self._wait_for_login and self.config.get_bool("options", "headless"):
+            self._awaiting_credentials = True
+            log_login.warning(
+                "Sem sessão ativa e sem credenciais em modo invisível (headless): configure e-mail e senha "
+                "em Parâmetros → Conta & Acesso e clique em Iniciar (ou desative o modo invisível para login manual)."
+            )
+            return False
         else:
             log_login.warning("Sem credenciais: faça login manualmente na janela do Chrome.")
 

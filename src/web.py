@@ -1441,9 +1441,12 @@ class WebDashboard:
                 updated_parts.append("Telegram salvo")
 
         log.info("Credenciais atualizadas pelo painel web (%s).", ", ".join(updated_parts))
+        msg = "Credenciais atualizadas: " + ", ".join(updated_parts) + "."
+        if "conta do jogo salva" in updated_parts and hasattr(self.bot, "is_alive") and not self.bot.is_alive():
+            msg += " Clique em Iniciar no topo do painel para conectar."
         return HTTPStatus.OK, {
             "ok": True,
-            "message": "Credenciais atualizadas: " + ", ".join(updated_parts) + ".",
+            "message": msg,
             "status": self.account_secrets_status(),
         }
 

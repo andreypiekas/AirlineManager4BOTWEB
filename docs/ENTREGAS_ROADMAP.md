@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Proteção de primeiro acesso `headless` sem credenciais
+
+- Implementada em `src/bot.py` (`_has_saved_session()`, `_awaiting_credentials`, `_run()`, `_login()`, `_cycle()`) a proteção para instalações novas com `headless = on` e `start_on_launch = on`: sem credenciais em `secrets.ini` e sem sessão salva válida, o worker não dispara Chromium em vão nem fica travado 5 minutos em `login_timeout` / loop de `AutoRestart`, permanecendo em `IDLE` com orientação direta para `Parâmetros → Conta & Acesso`. Se existir sessão válida em `chrome_session`, ela continua restaurando normalmente; com `headless = off`, o login manual segue preservado.
+- Atualizada a resposta de `POST /api/account/credentials` em `src/web.py` para orientar a clicar em **Iniciar** quando o login é salvo com o bot parado.
+- Validado com `test_headless_without_credentials_or_session_waits_cleanly_in_idle` (`tests/test_melhorias_120.py`), `ruff check`, `compileall` e smoke test ao vivo em perfil zerado. Publicado na branch de trabalho e sincronizado em `main`.
+
 ## 2026-12-03 — Configurações operacionais sincronizadas em `config/defaults.ini` e publicadas na `main`
 
 - Copiadas as configurações operacionais e de estratégia do perfil em produção no Raspberry Pi para `config/defaults.ini` (com `OPTION_DEFAULTS` sincronizado em `src/settings_schema.py`), excluindo estritamente acesso/rede (`[web] host = 127.0.0.1`), credenciais de login (`secrets.ini`) e configurações/segredos do Telegram (`summary_hour = 9` e `telegram_*`):
