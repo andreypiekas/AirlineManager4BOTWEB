@@ -1,5 +1,13 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — `README.md` e `docs/MANUAL_OPERACAO.md` atualizados para acesso direto pelo painel web
+
+- **`README.md` atualizado:**
+  - Instruções de **Docker**, **Raspberry Pi / Ubuntu**, **Windows** e **Linux/macOS manual** atualizadas para colocar o cadastro de e-mail/senha (e Telegram) direto em **`03/ Parâmetros → 🔐 Conta & Acesso`** como caminho principal (mantendo o terminal/desktop como alternativas).
+  - Seção **Painel web e operação contínua** atualizada explicando o novo comportamento de primeiro acesso em **`IDLE`** sem credenciais (com `headless = on`), orientação para eventual CAPTCHA no 1º login e acesso LAN (`host = 0.0.0.0` + `token`).
+  - Alinhadas as menções aos novos padrões (`reroute_duplicates = on` e `block_duplicate_departures = on`).
+- **`docs/MANUAL_OPERACAO.md` atualizado:** adicionada nota sobre a espera limpa em `IDLE` no primeiro boot sem credenciais na seção 2.
+
 ## 2026-12-03 — Proteção de primeiro acesso em modo `headless` sem credenciais
 
 - **Inicialização segura em máquina nova (`src/bot.py`):**

@@ -28,8 +28,14 @@ Abra o endereço completo mostrado no terminal. O painel usa a porta local
 (sem gastos)**, com o bot parado, e guarda configuração, dados e sessão do
 Chromium no volume `airlinemanager4botweb_profiles`.
 
-Para configurar a conta do jogo, use o terminal interativo. A senha fica
-oculta. Ao reiniciar, o bot usa as credenciais salvas.
+Para configurar a conta do jogo e o Telegram, você pode fazer **direto pelo painel web**:
+
+1. Abra **`03/ Parâmetros` → `🔐 Conta & Acesso`**.
+2. Informe seu e-mail e senha do jogo (campo oculto, gravado em `secrets.ini` `0600`) e clique em **`💾 Salvar conta do jogo`**.
+3. *(Opcional)* Cole o Bot Token do Telegram, clique em **`🔍 Detectar Chat ID pelo bot`** e salve.
+4. Volte para **`01/ Visão geral`** e clique em **`Iniciar`**.
+
+Se preferir configurar a conta pelo terminal interativo (sem reiniciar via UI):
 
 ~~~shell
 docker compose exec am4bot python scripts/configurar_linux.py --perfil docker --configurar-login
@@ -47,9 +53,10 @@ No terminal do servidor, execute como usuário normal com acesso a `sudo`:
 curl -fsSLo instalar-am4.sh https://raw.githubusercontent.com/andreypiekas/AirlineManager4BOTWEB/main/instalar.sh && bash instalar-am4.sh --rede-local
 ~~~
 
-1. Informe o login do jogo quando solicitado. A senha fica oculta. Para pular, pressione **Enter** no campo de e-mail.
+1. Informe o login do jogo quando solicitado (a senha fica oculta) ou pressione **Enter** para pular e preencher depois direto pelo painel web.
 2. Abra no navegador o endereço completo que aparece no terminal. Com `--rede-local`, o link inclui um token para acesso pela rede local.
-3. Revise **Parâmetros → Opções**. O instalador ativa **Simulação (sem gastos)** para perfis novos. Se você pulou o login, siga a seção de primeiro acesso do guia Linux para cadastrar as credenciais.
+3. Se pulou o login na instalação, abra **`03/ Parâmetros` → `🔐 Conta & Acesso`**, salve seu e-mail/senha (e o Telegram, se quiser) e clique em **`Iniciar`**. Sem credenciais salvas em modo `headless`, o bot aguarda limpo em **Parado (IDLE)** sem abrir o Chromium em vão.
+4. Revise **Parâmetros → Opções**. O instalador ativa **Simulação (sem gastos)** para perfis novos.
 
 O instalador prepara Python, Chromium e o serviço `am4bot@principal`, que abre o painel após reiniciar o servidor. Se faltar o `curl`, instale com `sudo apt-get install curl`.
 
@@ -61,25 +68,24 @@ Para atualizar, entre na pasta indicada pelo instalador (normalmente `~/AirlineM
 
 1. Instale [Python 3.10 ou superior](https://www.python.org/downloads/windows/) e Google Chrome ou Chromium.
 2. [Baixe o ZIP](https://github.com/andreypiekas/AirlineManager4BOTWEB/archive/refs/heads/main.zip) e extraia todos os arquivos.
-3. Dê dois cliques em `instalar.bat` e, ao terminar, em `iniciar.bat`.
-4. Em **Conta**, informe o login do jogo. Ative **Simulação (sem gastos)** nas opções para testar e clique em **Iniciar bot**.
-
-Para usar o painel web, mantenha **Lembrar credenciais** marcado no primeiro acesso e use `scripts\web.bat`. O endereço padrão do painel local é `http://127.0.0.1:8744/`.
+3. Dê dois cliques em `instalar.bat`.
+4. Para usar **direto no painel web**, execute `scripts\web.bat` e abra `http://127.0.0.1:8744/`. Cadastre seu login do jogo (e Telegram) em **`03/ Parâmetros` → `🔐 Conta & Acesso`** e clique em **`Iniciar`**.
+5. Se preferir o **aplicativo desktop**, execute `iniciar.bat`, informe o login em **Conta** e clique em **Iniciar bot**.
 
 <details>
 <summary>Instalação manual no Linux ou macOS</summary>
 
-Com Python 3.10+, Tkinter e Chrome ou Chromium instalados:
+Com Python 3.10+, Chrome ou Chromium instalados (Tkinter opcional se for usar somente o modo web):
 
 ~~~bash
 git clone https://github.com/andreypiekas/AirlineManager4BOTWEB.git
 cd AirlineManager4BOTWEB
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python src/main.py
+.venv/bin/python src/main.py --web
 ~~~
 
-Configure o login na interface desktop e ative **Simulação (sem gastos)** antes de iniciar os testes. Para usar o painel web depois, marque **Lembrar credenciais** e execute `.venv/bin/python src/main.py --web`.
+Abra `http://127.0.0.1:8744/` no navegador, cadastre o e-mail e a senha do jogo em **`03/ Parâmetros` → `🔐 Conta & Acesso`** e clique em **`Iniciar`**. Para usar o aplicativo desktop com janela gráfica, execute `.venv/bin/python src/main.py`.
 
 </details>
 
@@ -109,7 +115,7 @@ O controle trata `DUB → GRU` e `GRU → DUB` como a mesma rota.
 
 1. Em **Parâmetros → Frota**, mantenha **Permitir aeronaves na mesma rota (ida/volta)** desligado e **Analisar e sugerir correções de rotas repetidas** ligado. Esses são os padrões.
 2. Confira as alternativas em **Rotas e aeronaves**. O campo **Ajuste de rota: lucro mínimo adicional (%)** controla o ganho exigido quando há uma estimativa confiável da rota atual.
-3. Para autorizar alterações no jogo, ligue **Substituir rotas repetidas automaticamente** (desligado por padrão) e desligue **Simulação (sem gastos)** em **Parâmetros → Opções**.
+3. A opção **Substituir rotas repetidas automaticamente** já vem ligada por padrão (`reroute_duplicates = on`); para testar antes sem alterações no jogo, ative **Simulação (sem gastos)** em **Parâmetros → Opções**.
 
 O bot faz no máximo uma tentativa real de troca por ciclo. Ele confirma no jogo
 a aeronave pousada, o aeroporto atual e o vínculo da rota. A taxa precisa caber
@@ -140,9 +146,9 @@ fora das bases adquiridas fica para revisão.
 ### Política de decolagens
 
 Em **Parâmetros → Opções**, **Decolar aeronaves** controla as partidas.
-**Bloquear decolagens com rotas duplicadas** vem desligado. Para reter esses
-voos, ligue o bloqueio e mantenha **Despacho individual seguro quando houver
-rotas duplicadas** ligado. Com duplicidades conhecidas, o bot usa os comandos
+**Bloquear decolagens com rotas duplicadas** e **Despacho individual seguro quando houver
+rotas duplicadas** já vêm ligados por padrão (`block_duplicate_departures = on`,
+`selective_depart = on`). Com duplicidades conhecidas, o bot usa os comandos
 individuais que conseguir confirmar no jogo. Se o despacho individual estiver
 desligado, o bot retém todas as partidas enquanto houver duplicidades
 conhecidas. A tela **Rotas e aeronaves** mostra as aeronaves aprovadas, as
@@ -445,11 +451,11 @@ envio ao Telegram, enquanto o bot continua registrando os eventos no painel.
 ### Painel web e operação contínua
 
 Execute `python src/main.py --web` no ambiente virtual para abrir o painel
-sem a janela desktop. Com **Iniciar o bot ao abrir** ativado, o serviço web
-também inicia os ciclos do bot. O endereço padrão é `http://127.0.0.1:8744/`.
-Para acesso pela rede local, configure o endereço de escuta em `[web] host`
-e um token no `secrets.ini` do perfil. No Linux, o instalador faz isso com
-`--rede-local`.
+sem a janela desktop. O endereço padrão é `http://127.0.0.1:8744/`.
+
+- **Primeiro acesso sem credenciais:** mesmo com **Iniciar o bot ao abrir** e **Navegador em segundo plano (headless)** ativados por padrão, se ainda não houver login salvo em `secrets.ini` nem sessão válida do Chrome, o bot permanece limpo em **Parado (IDLE)** (sem abrir o Chromium em vão nem entrar em loop de erro). Basta abrir **`03/ Parâmetros` → `🔐 Conta & Acesso`**, salvar seu e-mail/senha (e o Telegram se desejar) e clicar em **`Iniciar`** no topo do painel.
+- **Se o AM4 pedir CAPTCHA no primeiro login:** desative temporariamente **Navegador em segundo plano (headless)** em **`03/ Parâmetros` → `⚙️ Opções`**, conclua o login manualmente (a sessão é preservada com `keep_session = on`) e reative o modo headless.
+- **Acesso pela rede local (LAN):** configure `[web] host = 0.0.0.0` em `settings.ini` e um `[web] token` no `secrets.ini` do perfil. No Linux, o instalador faz isso automaticamente com `--rede-local`.
 
 ### Arquivos de segredos
 

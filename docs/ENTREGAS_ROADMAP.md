@@ -1,5 +1,10 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — `README.md` e `MANUAL_OPERACAO.md` alinhados ao primeiro acesso pela interface web
+
+- Atualizados no `README.md` os blocos de instalação (**Docker**, **Raspberry Pi / Ubuntu**, **Windows** e **Linux/macOS manual**) e a seção **Painel web e operação contínua** para priorizar o cadastro de login e Telegram direto em **`03/ Parâmetros → 🔐 Conta & Acesso`**, documentar a proteção de primeiro acesso em `IDLE` sem credenciais (`headless = on`) e alinhar os padrões `reroute_duplicates = on` e `block_duplicate_departures = on`.
+- Atualizada a seção 2 de `docs/MANUAL_OPERACAO.md` com a nota da espera limpa em `IDLE` no primeiro boot. Publicado na branch de trabalho e sincronizado em `main`.
+
 ## 2026-12-03 — Proteção de primeiro acesso `headless` sem credenciais
 
 - Implementada em `src/bot.py` (`_has_saved_session()`, `_awaiting_credentials`, `_run()`, `_login()`, `_cycle()`) a proteção para instalações novas com `headless = on` e `start_on_launch = on`: sem credenciais em `secrets.ini` e sem sessão salva válida, o worker não dispara Chromium em vão nem fica travado 5 minutos em `login_timeout` / loop de `AutoRestart`, permanecendo em `IDLE` com orientação direta para `Parâmetros → Conta & Acesso`. Se existir sessão válida em `chrome_session`, ela continua restaurando normalmente; com `headless = off`, o login manual segue preservado.

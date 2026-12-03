@@ -34,7 +34,7 @@ O sistema roda em um único processo Python com duas responsabilidades isoladas:
 
 ## 2. Primeiro acesso e configuração segura pela UI
 
-Não é obrigatório editar arquivos via SSH para cadastrar sua conta do jogo ou o bot do Telegram.
+Não é obrigatório editar arquivos via SSH para cadastrar sua conta do jogo ou o bot do Telegram. Em uma instalação nova (mesmo com `headless = on` e `start_on_launch = on`), se ainda não houver credenciais salvas nem sessão do Chrome, o bot aguarda limpo em **Parado (`IDLE`)** — sem abrir o Chromium em vão nem gerar loop de erro — até você salvar o acesso abaixo.
 
 1. Abra o painel no navegador usando o link com `?token=...` (ex.: `http://192.168.x.x:8744/?token=SEU_TOKEN`). O navegador grava um cookie de sessão seguro.
 2. No menu lateral, clique em **`03/ Parâmetros`** → aba **`🔐 Conta & Acesso`**.
