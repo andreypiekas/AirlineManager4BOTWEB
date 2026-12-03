@@ -1,5 +1,10 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Correção DOM de `Compra de Aeronaves` e validação em Chrome real (`melhorias120-ui-fast3-arm64`)
+
+- Corrigido em `assets/web/js/cockpit120.js` o erro de runtime `HTMLInputElement.list` somente-leitura (`setAttribute("list", ...)` em `makeField()`), ajustado `extractRowKey()` para switches (`[id^="f_"]`), isolada a inicialização de cada módulo em `boot()` e adicionado *cache-busting* `?v=20261203b` em `assets/web/index.html`.
+- Validado em **Chrome headless real** com **0 erros de console JS**: `#purchase` renderizou 4 KPIs, 3 cards de modo e 3 seções completas; `#parameters` agrupou 100% dos 81 parâmetros em 3 cards temáticos por aba com ajuda inline (`Mercado` 13/13, `Frota` 20/20, `Aeronaves` 11/11, `Opções` 18/18, `Telegram` 19/19); `#hubs` manteve os 7 acordeões e o Cockpit 120%. Implantada a imagem `airlinemanager4botweb:melhorias120-ui-fast3-arm64` somente no serviço `am4bot` do Raspberry Pi (`healthy`, 0 reinícios, SHA-256 conferido).
+
 ## 2026-12-03 — Alertas Telegram de compra, aceleração do ciclo, Parâmetros organizados e Central de Compra G3 (`melhorias120-ui-fast2-arm64`)
 
 - **Alertas Telegram em compras de aeronaves:** implementado `_notify_aircraft_purchase()` em `src/assisted_aircraft_order.py` (disparado em `execute_assisted_g3_on_worker()` e na confirmação de entrega em `reconcile_submitted_aircraft()`, categoria `aircraft`) e ativada a opção `telegram_aircraft=on` em produção no Raspberry Pi.

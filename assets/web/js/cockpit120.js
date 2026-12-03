@@ -182,8 +182,8 @@
   }
 
   function extractRowKey(row) {
-    const inp = row.querySelector("input, select");
-    if (inp && inp.id && inp.id.startsWith("f_")) return inp.id.slice(2);
+    const keyed = row.querySelector('[id^="f_"]');
+    if (keyed && keyed.id) return keyed.id.slice(2);
     const lab = row.querySelector("label[for]");
     if (lab && lab.htmlFor && lab.htmlFor.startsWith("f_")) return lab.htmlFor.slice(2);
     return "";
@@ -472,7 +472,15 @@
       const inp = type === "select" ? el("select") : el("input");
       if (type !== "select") inp.type = type;
       inp.id = id;
-      if (extra) Object.assign(inp, extra);
+      if (extra) {
+        for (const [k, v] of Object.entries(extra)) {
+          if (k === "list") {
+            inp.setAttribute("list", String(v));
+          } else {
+            inp[k] = v;
+          }
+        }
+      }
       box.appendChild(lab);
       box.appendChild(inp);
       if (hint) box.appendChild(el("small", "", hint));
@@ -1121,6 +1129,7 @@
       });
     }
 
+    renderKpis();
     btnRefreshAll.addEventListener("click", () => refreshPurchaseData(true));
 
     const obs = new MutationObserver(() => {
@@ -1602,9 +1611,15 @@
   }
 
   function boot() {
-    enhanceSettingsView();
-    organizeHubsView();
-    mountPurchaseView();
+    for (const fn of [enhanceSettingsView, organizeHubsView, mountPurchaseView]) {
+      try {
+        fn();
+      } catch (err) {
+        if (typeof console !== "undefined" && console.error) {
+          console.error("Cockpit 120% init error in " + fn.name + ":", err);
+        }
+      }
+    }
   }
 
   if (document.readyState === "loading") {

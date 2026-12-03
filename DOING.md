@@ -1,5 +1,14 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Correção DOM na Central de Compra e Parâmetros (`melhorias120-ui-fast3-arm64`)
+
+- **Causa raiz corrigida em `assets/web/js/cockpit120.js` e `assets/web/index.html`:**
+  - `makeField()` usava `Object.assign(inp, { list: "pModelDatalist" })`, mas `HTMLInputElement.prototype.list` é somente-leitura no DOM dos navegadores (`TypeError`), abortando `mountPurchaseView()` antes de renderizar os cartões em `#purchaseAppRoot`. Corrigido para `inp.setAttribute("list", ...)`, com `renderKpis()` imediato e isolamento por `try/catch` em `boot()`.
+  - `extractRowKey()` passou a consultar `[id^="f_"]` primeiro para capturar também os switches (`<label class="switch" id="f_...">`), garantindo agrupamento de 100% dos 81 parâmetros nas 5 abas.
+  - Adicionado *cache-busting* `?v=20261203b` em `cockpit120.css` e `cockpit120.js`.
+- **Validação real em Chrome headless + Raspberry Pi (`airlinemanager4botweb:melhorias120-ui-fast3-arm64`):**
+  - Chrome headless validou **0 erros de console JS**, `#purchase` com 4 KPIs + 3 cards de modo + 3 seções + botão Salvar, `#parameters` com 3 cards temáticos e 100% das descrições inline nas 5 abas (`13/13`, `20/20`, `11/11`, `18/18`, `19/19`) e `#hubs` com 7 acordeões + Cockpit 120%.
+
 ## 2026-12-03 — Avisos Telegram na compra, aceleração do bot, Parâmetros organizados e Central de Compra (`melhorias120-ui-fast2-arm64`)
 
 - **Avisos no Telegram ao comprar aeronaves:**
