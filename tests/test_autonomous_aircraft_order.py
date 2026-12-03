@@ -196,6 +196,14 @@ def test_g4_resolve_helpers_and_event_rejection(isolated_g4, monkeypatch):
     eid, label = g4.resolve_target_engine(cfg, "2")
     assert eid == "7" and "Trent 972" in label
     assert g4.match_delivery_hub_id("2499", [{"id": "24154254", "label": "Dubai (DXB)"}]) == "24154254"
+    # Real AM4 #hubSelection options contain only city/country text (no IATA code) -> resolved via HubRegistry!
+    assert g4.match_delivery_hub_id("2499", [
+        {"id": "100", "text": "London", "disabled": False},
+        {"id": "24154254", "text": "Dubai", "disabled": False},
+    ], hub_name="Dubai, United Arab Emirates") == "24154254"
+    assert g4.match_delivery_hub_id("2499", [
+        {"id": "24154254", "text": "Dubai, United Arab Emirates", "disabled": False},
+    ], hub_name="Dubai, United Arab Emirates") == "24154254"
     assert g4.match_delivery_hub_id("2499", [{"id": "1", "label": "London (LHR)"}]) is None
 
     # Live observation has event_demand_boosted=True (real validated_detail schema) -> MUST be rejected!

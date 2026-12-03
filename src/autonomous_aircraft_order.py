@@ -35,6 +35,7 @@ import hashlib
 import json
 import logging
 import time
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -216,37 +217,74 @@ def resolve_target_engine(
     return str(chosen["engine_id"]), str(chosen.get("label") or chosen.get("name") or "default")
 
 
-def match_delivery_hub_id(origin_id: str, hub_options: Sequence[Mapping[str, Any]]) -> str | None:
+def _norm_hub_text(value: str) -> str:
+    stripped = unicodedata.normalize("NFKD", str(value or ""))
+    ascii_only = "".join(ch for ch in stripped if not unicodedata.combining(ch))
+    return " ".join(ascii_only.casefold().replace(".", " ").replace(",", " ").split())
+
+
+def _hub_registry_name(origin_id: str) -> str:
+    try:
+        snap = HubRegistry().snapshot()
+        for h in snap.get("hubs") or ():
+            if isinstance(h, Mapping) and str(h.get("id") or "") == str(origin_id):
+                return str(h.get("name") or "").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def match_delivery_hub_id(
+    origin_id: str,
+    hub_options: Sequence[Mapping[str, Any]],
+    *,
+    hub_name: str | None = None,
+) -> str | None:
     """Map an airport ID (e.g. '2499' / DXB) to a unique native #hubSelection delivery_hub_id."""
     airport = airport_by_id(str(origin_id))
     code = (game_code(str(origin_id)) or (getattr(airport, "iata", "") if airport else "") or "").strip().upper()
     icao = (getattr(airport, "icao", "") if airport else "").strip().upper()
-    city = (getattr(airport, "city", "") if airport else "").strip().casefold()
-    name = (getattr(airport, "name", "") if airport else "").strip().casefold()
+    raw_name = (
+        str(hub_name).strip()
+        if hub_name
+        else (_hub_registry_name(str(origin_id))
+              or (getattr(airport, "name", "") if airport else "")
+              or (getattr(airport, "city", "") if airport else ""))
+    )
+    full_norm = _norm_hub_text(raw_name)
+    city_part = _norm_hub_text(raw_name.split(",", 1)[0]) if raw_name else ""
 
-    exact_code_hits = []
-    text_hits = []
+    exact_hits: list[str] = []
+    text_hits: list[str] = []
     for opt in hub_options or ():
-        if not isinstance(opt, Mapping):
+        if not isinstance(opt, Mapping) or opt.get("disabled") is True:
             continue
         did = str(opt.get("delivery_hub_id") or opt.get("id") or "").strip()
         if not did.isdecimal():
             continue
         label = str(opt.get("label") or opt.get("text") or "").strip()
-        label_up = label.upper()
-        label_cf = label.casefold()
-        tokens = {tok.strip("(),[]- ") for tok in label_up.replace("/", " ").split()}
-        if (code and code in tokens) or (icao and icao in tokens):
-            exact_code_hits.append(did)
+        if not label:
             continue
-        if (city and len(city) >= 3 and city in label_cf) or (name and len(name) >= 4 and name in label_cf):
+        label_up = label.upper()
+        label_norm = _norm_hub_text(label)
+        label_parts = {_norm_hub_text(part) for part in label.split(",") if part.strip()}
+        tokens = {tok.strip("(),[]- ") for tok in label_up.replace("/", " ").split()}
+        if ((code and code in tokens)
+                or (icao and icao in tokens)
+                or (full_norm and label_norm == full_norm)
+                or (city_part and len(city_part) >= 3 and (label_norm == city_part or city_part in label_parts))):
+            exact_hits.append(did)
+            continue
+        if ((city_part and len(city_part) >= 3 and city_part in label_norm)
+                or (full_norm and len(full_norm) >= 4 and full_norm in label_norm)
+                or (city_part and len(label_norm) >= 4 and label_norm in city_part)):
             text_hits.append(did)
 
-    unique_code = sorted(set(exact_code_hits))
-    if len(unique_code) == 1:
-        return unique_code[0]
+    unique_exact = sorted(set(exact_hits))
+    if len(unique_exact) == 1:
+        return unique_exact[0]
     unique_text = sorted(set(text_hits))
-    if not unique_code and len(unique_text) == 1:
+    if not unique_exact and len(unique_text) == 1:
         return unique_text[0]
     return None
 
