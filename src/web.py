@@ -264,6 +264,8 @@ class WebDashboard:
         self.on_quit = on_quit
         self.server: Optional[ThreadingHTTPServer] = None
         self.url = ""
+        self._screening_lock = threading.Lock()
+        self._screening_cache: dict[tuple, tuple[float, dict]] = {}
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> bool:
@@ -828,17 +830,59 @@ class WebDashboard:
             if optimal_pricing is None else bool(optimal_pricing)
         )
         registry = RouteRegistry().snapshot()
+        relations = registry.get("current_relations") or registry.get("relations") or []
+        occupied_ids: list[tuple[str, str]] = []
         occupied_codes: list[tuple[str, str]] = []
-        for entry in (registry.get("aircraft") or {}).values():
-            if isinstance(entry, dict) and entry.get("origin") and entry.get("destination"):
-                o_code = entry["origin"].get("code")
-                d_code = entry["destination"].get("code")
-                if o_code and d_code:
-                    occupied_codes.append((o_code, d_code))
-        hubs = HubRegistry().snapshot().get("hubs") or {}
-        owned_hub_ids = [hid for hid, info in hubs.items() if isinstance(info, dict) and info.get("owned")]
+        for entry in relations:
+            if not isinstance(entry, dict):
+                continue
+            orig = entry.get("origin") if isinstance(entry.get("origin"), dict) else {}
+            dest = entry.get("destination") if isinstance(entry.get("destination"), dict) else {}
+            if orig.get("id") and dest.get("id"):
+                occupied_ids.append((str(orig["id"]), str(dest["id"])))
+            if orig.get("code") and dest.get("code"):
+                occupied_codes.append((str(orig["code"]), str(dest["code"])))
+        hubs = HubRegistry().snapshot().get("hubs") or []
+        owned_hub_ids = [
+            str(info["id"]) for info in hubs
+            if isinstance(info, dict) and info.get("id")
+        ] if isinstance(hubs, list) else [
+            str(hid) for hid, info in hubs.items()
+            if isinstance(info, dict) and info.get("owned")
+        ]
         calibrator = FlightHistoryCalibrator()
         co2_coeff = calibrator.calibrated_co2_coeff(chosen.get("name"))
+        cache_key = (
+            paths.current().label, str(chosen.get("name") or ""), mode.key,
+            int(round(fuel_price)), int(round(co2_price)), bool(use_optimal),
+            round(co2_coeff, 4), len(occupied_ids), len(occupied_codes), len(owned_hub_ids),
+        )
+        lock = getattr(self, "_screening_lock", None)
+        cache = getattr(self, "_screening_cache", None)
+        now = time.time()
+        if lock is not None and cache is not None:
+            with lock:
+                cached = cache.get(cache_key)
+                if cached is not None and 0 <= now - cached[0] <= 60.0:
+                    base = cached[1]
+                    limit_k = max(1, min(100, int(top_k)))
+                    return {**base, "top_k": list(base.get("top_k") or [])[:limit_k]}
+                full = screen_native_demand(
+                    model=chosen,
+                    mode=mode,
+                    fuel_price=fuel_price,
+                    co2_price=co2_price,
+                    load_factor=max(0.5, min(1.0, float(self.bot.load_factor()))),
+                    owned_hub_ids=owned_hub_ids or None,
+                    occupied_id_pairs=occupied_ids,
+                    occupied_code_pairs=occupied_codes,
+                    top_k=max(25, int(top_k)),
+                    optimal_pricing=use_optimal,
+                    co2_kg_per_pax_km=co2_coeff,
+                )
+                cache[cache_key] = (time.time(), full)
+                limit_k = max(1, min(100, int(top_k)))
+                return {**full, "top_k": list(full.get("top_k") or [])[:limit_k]}
         return screen_native_demand(
             model=chosen,
             mode=mode,
@@ -846,6 +890,7 @@ class WebDashboard:
             co2_price=co2_price,
             load_factor=max(0.5, min(1.0, float(self.bot.load_factor()))),
             owned_hub_ids=owned_hub_ids or None,
+            occupied_id_pairs=occupied_ids,
             occupied_code_pairs=occupied_codes,
             top_k=top_k,
             optimal_pricing=use_optimal,
@@ -878,18 +923,22 @@ class WebDashboard:
             float(screening["top_k"][0]["profit_per_day"])
             if screening.get("top_k") else 4_500_000.0
         )
-        registry = RouteRegistry().snapshot().get("aircraft") or {}
+        snap = RouteRegistry().snapshot()
+        relations = snap.get("current_relations") or snap.get("relations") or []
         fleet_rows = []
-        for aid, entry in registry.items():
+        for entry in relations:
             if not isinstance(entry, dict):
                 continue
             profit = entry.get("profit_per_day")
+            if type(profit) not in (int, float):
+                last_24h = entry.get("last_24h") if isinstance(entry.get("last_24h"), dict) else {}
+                profit = last_24h.get("margin_after_fuel_co2")
             if type(profit) not in (int, float):
                 continue
             model_name = str(entry.get("model") or "")
             mkt = market_by_name.get(model_name.casefold())
             fleet_rows.append({
-                "aircraft_id": aid,
+                "aircraft_id": entry.get("aircraft_id"),
                 "registration": entry.get("registration"),
                 "model": model_name,
                 "route": entry.get("route_key"),

@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Implantação do Cockpit 120% no Raspberry Pi (`melhorias120-v3-arm64`) e cache de triagem
+
+- Com autorização explícita do operador, foi implantada no Raspberry Pi 4 (perfil `principal`, somente serviço `am4bot`) a imagem ARM64 `airlinemanager4botweb:melhorias120-v3-arm64` a partir de `0c9ef1b` com backup prévio de `compose.yaml` e `state/config/defaults.ini` em `/opt/airlinemanager4botweb/backups/melhorias120-0c9ef1b/`.
+- A validação ao vivo sobre os dados reais da companhia identificou e corrigiu dois pontos em `src/web.py`: (1) leitura correta de `HubRegistry().snapshot()["hubs"]` como lista e de `RouteRegistry().snapshot()["current_relations"]` / `["relations"]` (incluindo fallback para `last_24h.margin_after_fuel_co2`); (2) cache TTL de 60 s com lock *single-flight* em `investment_screening()` para eliminar concorrência de varreduras de 101.917 pares na CPU do Raspberry Pi 4.
+- Conferência pós-implantação no contêiner `airlinemanager4botweb-am4bot-1`: `healthy` em 9 s, 0 reinícios, sessão Chrome restaurada, SHA-256 de `/app/src/web.py` conferido (`83afd0a3deb698d488f3173be3ebe75e70788d5a1e6f49df206a987ad707b4b1`). Acesso sem token na LAN retornou HTTP `403`. Acesso autenticado retornou HTTP `200` em `/`, `/assets/cockpit120.css`, `/assets/cockpit120.js`, `/api/status` (com `worker_activity` e `browser_health` ativos), `/api/investment/policy`, `/api/investment/readiness`, `/api/investment/screening` (101.917 pares varridos para A380-800; líder provisório DXB–KMG com margem estimada de US$ 6,60M/dia), `/api/investment/calibration`, `/api/fleet/replacement-analysis` (recomendando substituição de aeronave antiga frente à compra de vaga de hangar) e `/api/fleet/cost-index`.
+- Gate **G0** preservado (`execution_available=false`), compra legada desligada (`legacy_autobuy_aircraft=false`), journal com zero intenções pendentes e nenhum pedido enviado.
+
 ## 2026-12-03 — Plano de Melhorias 120% (Sprints 1–3: fila cooperativa, caixa livre conservador, triagem híbrida, prontidão G3, lucro e resiliência)
 
 - Criado [PLANO_MELHORIAS_120.md](PLANO_MELHORIAS_120.md) e implementadas integralmente as três sprints na branch `codex/autonomia-a0-a1-20261122`, preservando **Gate G0** (`execution_available=false`), o fluxo legado e todas as novas opções de mutação desligadas por padrão (`optimal_ticket_pricing=off`, `marketing_sync_waves=off`).

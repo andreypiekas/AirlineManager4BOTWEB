@@ -1,5 +1,17 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Implantação no Raspberry Pi 4 (`airlinemanager4botweb:melhorias120-v3-arm64`) e ajustes em `src/web.py`
+
+- **Ajustes em `src/web.py` descobertos na validação ao vivo:**
+  - Corrigida leitura do formato real de `HubRegistry().snapshot()["hubs"]` (lista de 30 hubs próprios) e `RouteRegistry().snapshot()["current_relations"]` / `["relations"]` (incluindo fallback para margem observada de 24h `last_24h.margin_after_fuel_co2` na análise de substituição).
+  - Adicionado cache TTL de 60s com lock *single-flight* em `WebDashboard.investment_screening()` para evitar múltiplas varreduras simultâneas de 101.917 linhas SQLite na CPU do Raspberry Pi 4.
+  - Ampliado `tests/test_melhorias_120.py` para exercitar `market.json`, `HubRegistry`, `RouteRegistry` e `native_demand.sqlite3` populados.
+- **Implantação autorizada no Raspberry Pi (`192.168.18.47`, perfil `principal`):**
+  - Backup prévio de `compose.yaml` e `state/config/defaults.ini` em `/opt/airlinemanager4botweb/backups/melhorias120-0c9ef1b/`.
+  - Construída imagem ARM64 `airlinemanager4botweb:melhorias120-v3-arm64`, com `compileall` e imports validados, recriado exclusivamente o serviço `am4bot` (`healthy`, 0 reinícios, sessão Chrome restaurada, SHA-256 de `/app/src/web.py` conferido: `83afd0a3deb698d488f3173be3ebe75e70788d5a1e6f49df206a987ad707b4b1`).
+  - Validação ao vivo: HTTP `403` sem token na LAN; HTTP `200` autenticado em `/`, `/assets/cockpit120.css`, `/assets/cockpit120.js`, `/api/status`, `/api/investment/policy`, `/api/investment/readiness`, `/api/investment/screening` (101.917 pares varridos, 99.590 rentáveis), `/api/investment/calibration`, `/api/fleet/replacement-analysis` e `/api/fleet/cost-index`.
+  - Gate **G0** mantido (`execution_available=false`), compra legada desligada (`legacy_autobuy_aircraft=false`), journal com 0 intenções pendentes.
+
 ## 2026-12-03 — Entrega Completa do Plano de Melhorias 120% (`codex/autonomia-a0-a1-20261122`)
 
 ### Resumo

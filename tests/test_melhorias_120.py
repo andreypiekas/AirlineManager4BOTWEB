@@ -407,11 +407,37 @@ def test_cost_index_staff_calibration_and_marketing_waves(isolated_profile):
 
 # ------------------------------------------------------------------ Sprint 3.2 Web API & Assets
 def test_web_cockpit120_endpoints_and_static_assets(isolated_profile):
+    # Populate realistic market, HubRegistry, RouteRegistry and native_demand.sqlite3
+    (isolated_profile.data / "market.json").write_text(json.dumps({"models": [
+        {"name": "A380-800", "price": 215629503, "capacity": 600, "speed": 1020, "fuel": 19.62, "range": 14500, "runway": 9680},
+        {"name": "DC-9-10", "price": 1200000, "capacity": 90, "speed": 850, "fuel": 7.0, "range": 2000, "runway": 5000},
+    ]}), encoding="utf-8")
+    now = time.time()
+    with closing(sqlite3.connect(isolated_profile.data / "native_demand.sqlite3")) as db, db:
+        db.execute("""
+            CREATE TABLE demand (
+                origin_id TEXT NOT NULL, destination_id TEXT NOT NULL,
+                y INTEGER NOT NULL, j INTEGER NOT NULL, f INTEGER NOT NULL,
+                distance_km REAL, runway_ft INTEGER,
+                event_demand_boosted INTEGER, observed_at REAL NOT NULL,
+                PRIMARY KEY (origin_id, destination_id)
+            )
+        """)
+        db.execute("INSERT INTO demand VALUES ('3207', '1004', 1102, 489, 431, 5838.0, 10826, 0, ?)", (now,))
+    from hub_registry import HubRegistry
+    from route_registry import RouteRegistry, endpoint as route_endpoint
+
+    HubRegistry().record_options([{"id": "3207", "code": "CCS", "name": "Caracas"}])
+    RouteRegistry().record(
+        "77", "PP-OLD", "DC-9-10",
+        route_endpoint("3207", code="CCS"), route_endpoint("1005", code="AUA"),
+        source="audit", profit_per_day=120000,
+    )
     cfg = AppConfig()
     cfg.set("web", "host", "127.0.0.1")
     cfg.set("web", "port", "0")
     bot = Bot(cfg)
-    bot.update_stats(money=500_000_000, hangar_free=2, fleet_size=227)
+    bot.update_stats(money=500_000_000, hangar_free=0, fleet_size=227)
     dash = WebDashboard(bot, cfg, LogBuffer())
     dash.start()
     try:
@@ -429,16 +455,16 @@ def test_web_cockpit120_endpoints_and_static_assets(isolated_profile):
         assert "worker_activity" in readiness
 
         status, screening = get_json("/api/investment/screening?top_k=5&optimal_pricing=1")
-        assert status == 200 and "status" in screening
+        assert status == 200 and screening["status"] == "ok" and len(screening["top_k"]) == 1
 
         status, calibration = get_json("/api/investment/calibration")
         assert status == 200 and "calibration" in calibration and "staff" in calibration
 
         status, replacement = get_json("/api/fleet/replacement-analysis")
-        assert status == 200 and replacement["recommendation"] == "usar_vaga_livre"
+        assert status == 200 and replacement["recommendation"] == "substituir_aeronave"
 
         status, ci = get_json("/api/fleet/cost-index")
-        assert status == 200 and "recommendations" in ci
+        assert status == 200 and ci["status"] == "ok" and len(ci["recommendations"]) == 1
 
         # Static modular assets served cleanly
         for asset in ("/assets/cockpit120.css", "/assets/cockpit120.js"):
