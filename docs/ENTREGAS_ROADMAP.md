@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Redesign da UI Web para Avionics / EFB (Escuro & Claro), ícones SVG e Paleta `Ctrl+K`
+
+- Reformulado o sistema visual do painel web (`assets/web/css/cockpit120.css`, `assets/web/js/cockpit120.js`, `?v=20261203f` em `assets/web/index.html`) seguindo estética **Avionics / EFB (Airbus & ForeFlight)**: grafite fosco sem grade de fundo, linhas estruturais de 1 px, eliminação do bloco neon verde-ácido do saldo, indicadores segmentados estilo EICAS, switches em pílula e cabeçalho operacional compacto.
+- Substituídos 100% dos emojis em toda a UI por ícones SVG geométricos (`1.65px` stroke), adicionado **relógio UTC/Local ao vivo**, **alternância de tema Cabine (Escuro) / Despacho (Claro)** salva em `localStorage` e **Paleta de Comandos (`Ctrl+K` / `⌘K`)** com busca fuzzy e navegação completa por teclado para telas, abas de parâmetros, acordeões de Hubs e comandos do bot.
+- Validado com `node --check`, `ruff check`, `compileall`, 51/51 testes de UI pytest (preservando 100% dos contratos legados), E2E interativo em Chrome headless real (0 erros de console JS) e regeneração/revisão visual das **15 capturas web** em `screenshots/`. Enviado na branch `codex/autonomia-a0-a1-20261122` aguardando aprovação do operador para merge na `main` e deploy no Raspberry Pi.
+
 ## 2026-12-03 — `README.md` reorganizado e nova referência `docs/REFERENCIA_CONFIGURACOES.md`
 
 - Reestruturado `README.md` para leitura rápida e organizada (~195 linhas): tabela de funcionalidades, início rápido unificado com configuração web em `03/ Parâmetros → 🔐 Conta & Acesso`, galeria completa das 20 capturas, tabela de índice para todos os arquivos de `docs/` e tabela de arquivos de configuração.

@@ -1,5 +1,17 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Redesign da UI Web: Sistema Visual Avionics / EFB (Cabine Escuro & Despacho Claro)
+
+- **Nova identidade visual Avionics / EFB (`assets/web/css/cockpit120.css`, `assets/web/index.html` `?v=20261203f`):**
+  - Substituído o visual neon verde-ácido e a grade de fundo por superfícies em grafite fosco (`#0c0f14` / `#151a22`), linhas estruturais de 1 px, tipografia tabular (`tabular-nums`), barras de telemetria segmentadas estilo EICAS (marcas de 25%) e cartão financeiro sóbrio com acento esmeralda instrumental (`#22c58b`).
+  - Adicionado modo **Despacho (Claro)** completo (`html[data-theme="light"]`) com alternância instantânea na barra superior e persistência em `localStorage` (`am4_efb_theme`).
+  - Cabeçalhos compactados em grid (`hero` / `settings-hero`) liberando ~35–40% de área útil acima da dobra e unificando switches em formato pílula moderna.
+- **Ícones SVG técnicos, relógio UTC/Local e paleta `Ctrl+K` (`assets/web/js/cockpit120.js`):**
+  - Removidos todos os emojis do sistema operacional em toda a UI (sidebar, 6 KPIs, 7 abas de Parâmetros, cards de configuração, Conta & Acesso, Central de Compra G3 e barra de Hubs) e substituídos por ícones SVG geométricos finos (`1.65px` stroke).
+  - Adicionado **relógio de voo ao vivo (`UTC` + `LOC`)** em todas as barras superiores.
+  - Implementada **Paleta de Comandos (`Ctrl+K` / `⌘K` + botão `Comandos`)** com busca instantânea e navegação por teclado (`↑↓`, `Enter`, `Esc`) para todas as 6 seções, 7 abas de Parâmetros, 7 acordeões de Hubs e comandos diretos do bot (`Iniciar`, `Parar`, `Verificar agora`, `Alternar tema`).
+- **Validação:** `node --check`, 51/51 testes de UI (`test_interface_v2`, `test_compact_layout`, `test_settings_workspace`, `test_translation_coverage`, `test_hubs_dashboard_ui`, `test_melhorias_120`, `test_screenshots`), `ruff check`, `compileall`, teste E2E interativo em Chrome real (0 erros JS, `Ctrl+K` e modo Claro/Escuro verificados) e **15 screenshots web regeneradas** e revisadas visualmente.
+
 ## 2026-12-03 — Reorganização completa do `README.md` e criação de `docs/REFERENCIA_CONFIGURACOES.md`
 
 - **`README.md` reestruturado:** enxugado e reorganizado de ~485 para ~195 linhas, com sumário limpo, tabela de funcionalidades, início rápido focado no fluxo web (`03/ Parâmetros → 🔐 Conta & Acesso` para Docker, Raspberry Pi/Ubuntu, Windows e manual), galeria das 20 capturas (respeitando 100% de `test_screenshots.py` e `test_translation_coverage.py`), tabela completa de referências para todos os guias em `docs/` e tabela de arquivos de configuração.

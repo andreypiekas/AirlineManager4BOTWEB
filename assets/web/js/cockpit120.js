@@ -3,6 +3,80 @@
   "use strict";
 
   const STORAGE_KEY = "am4_hubs_sections_v1";
+  const THEME_STORAGE_KEY = "am4_efb_theme";
+
+  // Crisp 1.65px geometric SVG stroke icons (Avionics / EFB — zero raw emojis)
+  const SVG_ICONS = {
+    gauge: '<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+    sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>',
+    route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+    building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+    plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+    wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+    star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+    fuel: '<line x1="3" y1="22" x2="15" y2="22"/><line x1="4" y1="9" x2="14" y2="9"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/>',
+    leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>',
+    target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>',
+    send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+    archive: '<rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/>',
+    wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+    flask: '<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/>',
+    play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+    stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+    refresh: '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+    ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    barChart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+    radar: '<path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/>',
+  };
+
+  function svgIcon(name, small) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", small ? "efb-ico efb-ico-sm" : "efb-ico");
+    const body = SVG_ICONS[name] || SVG_ICONS.gauge;
+    // Safe static SVG path templates (never user input)
+    svg.innerHTML = body;
+    return svg;
+  }
+
+  function setIconText(node, iconName, text, small) {
+    node.textContent = "";
+    if (iconName) node.appendChild(svgIcon(iconName, small));
+    if (text !== undefined && text !== null && text !== "") {
+      node.appendChild(document.createTextNode(String(text)));
+    }
+    return node;
+  }
+
+  function elIcon(tag, className, iconName, text, small) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    return setIconText(node, iconName, text, small);
+  }
+
+  function stripLeadingSymbols(text) {
+    return String(text || "")
+      .replace(/^[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\s]+/gu, "")
+      .trim();
+  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -64,17 +138,20 @@
   const PARAM_GROUPS = {
     Mercado: [
       {
-        title: "⛽ Combustível & CO₂",
+        icon: "fuel",
+        title: "Combustível & CO₂",
         sub: "Preços-alvo e limites por compra",
         keys: ["fuel_price_good", "co2_price_good", "fuel_quantity_buy", "co2_quantity_buy", "market_max_spend_pct"],
       },
       {
-        title: "📊 Estoque & Compra Inteligente",
+        icon: "barChart",
+        title: "Estoque & Compra Inteligente",
         sub: "Histórico de preços e reserva de tanques",
         keys: ["smart_buy", "min_stock_pct", "stock_days", "buy_percentile", "excellent_percentile", "history_days"],
       },
       {
-        title: "⏱️ Ritmo dos Ciclos",
+        icon: "clock",
+        title: "Ritmo dos Ciclos",
         sub: "Intervalo entre verificações do bot",
         wide: true,
         keys: ["cycle_min_minutes", "cycle_max_minutes"],
@@ -82,12 +159,14 @@
     ],
     Frota: [
       {
-        title: "🔧 Manutenção & Oficina",
+        icon: "wrench",
+        title: "Manutenção & Oficina",
         sub: "Reparos, A-checks, assentos e melhorias",
         keys: ["auto_repair", "auto_check", "repair_wear_pct", "check_hours_min", "auto_seats", "auto_mods", "seats_max_payback"],
       },
       {
-        title: "🛫 Rotas, Duplicidades & Tarifas",
+        icon: "route",
+        title: "Rotas, Duplicidades & Tarifas",
         sub: "Criação automática, preços e controle de rotas repetidas",
         keys: [
           "auto_route", "optimal_ticket_pricing", "analyze_duplicate_routes",
@@ -96,7 +175,8 @@
         ],
       },
       {
-        title: "🏢 Hangar & Caixa Operacional",
+        icon: "building",
+        title: "Hangar & Caixa Operacional",
         sub: "Vagas livres, reserva mínima e ritmo por ciclo",
         wide: true,
         keys: ["auto_hangar", "hangar_min_free", "cash_reserve", "fleet_actions_per_cycle"],
@@ -104,7 +184,8 @@
     ],
     Aeronaves: [
       {
-        title: "⚙️ Motorização & Catálogo",
+        icon: "sliders",
+        title: "Motorização & Catálogo",
         sub: "Preferência de motor e pesquisa somente leitura de variantes",
         wide: true,
         keys: ["engine_strategy", "engine_name", "collect_engine_catalog", "engine_models_per_cycle"],
@@ -112,12 +193,14 @@
     ],
     Opções: [
       {
-        title: "🛫 Decolagens & Proteção de Rotas",
+        icon: "plane",
+        title: "Decolagens & Proteção de Rotas",
         sub: "Controle de despacho e bloqueio de duplicidades",
         keys: ["auto_depart", "block_duplicate_departures", "selective_depart"],
       },
       {
-        title: "⛽ Abastecimento, Marketing & Tarefas",
+        icon: "fuel",
+        title: "Abastecimento, Marketing & Tarefas",
         sub: "Compras operacionais e campanhas de reputação",
         keys: [
           "autobuy_fuel", "autobuy_co2", "auto_marketing", "marketing_eco",
@@ -125,7 +208,8 @@
         ],
       },
       {
-        title: "🖥️ Sistema, Navegador & Simulação",
+        icon: "cpu",
+        title: "Sistema, Navegador & Simulação",
         sub: "Execução, sessão do Chrome e sincronização de saldo",
         wide: true,
         keys: ["dry_run", "start_on_launch", "keep_session", "headless", "auto_restart", "cash_sync_seconds"],
@@ -133,12 +217,14 @@
     ],
     Telegram: [
       {
-        title: "🔔 Controle Geral & Resumo",
+        icon: "bell",
+        title: "Controle Geral & Resumo",
         sub: "Chave principal, erros, status e resumo diário",
         keys: ["telegram", "telegram_errors", "telegram_status", "telegram_daily", "summary_hour"],
       },
       {
-        title: "🛒 Compras & Investimentos",
+        icon: "plane",
+        title: "Compras & Investimentos",
         sub: "Aeronaves compradas, hangar e relatórios de expansão",
         highlightKeys: ["telegram_aircraft"],
         keys: [
@@ -147,7 +233,8 @@
         ],
       },
       {
-        title: "🛫 Operação Diária",
+        icon: "radar",
+        title: "Operação Diária",
         sub: "Decolagens, combustível, CO₂, manutenção e oficina",
         wide: true,
         keys: [
@@ -202,7 +289,7 @@
       toolbar.id = "c120ParamsToolbar";
       searchInput = el("input", "c120-params-search");
       searchInput.type = "search";
-      searchInput.placeholder = "🔍 Filtrar parâmetros nesta aba (ex.: combustível, hangar, telegram)...";
+      searchInput.placeholder = "Filtrar parâmetros nesta aba (ex.: combustível, hangar, telegram)...";
       searchInput.setAttribute("aria-label", "Filtrar parâmetros");
       countLabel = el("span", "c120-params-count", "");
       toolbar.appendChild(searchInput);
@@ -217,7 +304,7 @@
 
     // Add quick Save button inside saveBanner so user doesn't have to scroll down
     if (saveBanner && !document.getElementById("c120QuickSaveBtn")) {
-      const quickSave = el("button", "c120-btn c120-btn-primary c120-quick-save", "💾 Salvar agora");
+      const quickSave = elIcon("button", "c120-btn c120-btn-primary c120-quick-save", "save", "Salvar agora", true);
       quickSave.type = "button";
       quickSave.id = "c120QuickSaveBtn";
       quickSave.hidden = true;
@@ -270,9 +357,9 @@
 
         const callout = el("div", "c120-param-callout");
         const left = el("div");
-        left.appendChild(el("strong", "", "🏛️ Fluxo Legado & Opções Experimentais"));
+        left.appendChild(elIcon("strong", "", "archive", "Fluxo Legado & Opções Experimentais", true));
         left.appendChild(el("span", "",
-          "Mantido apenas por compatibilidade. Para configurar e comprar aeronaves no modo atual (G3), use 06/ Compra de Aeronaves."));
+          "Mantido apenas por compatibilidade. Para configurar e comprar aeronaves no modo atual (G3), use Compra de Aeronaves."));
         const goBtn = el("button", "c120-btn c120-btn-primary", "Ir para Compra de Aeronaves →");
         goBtn.type = "button";
         goBtn.addEventListener("click", () => { location.hash = "#purchase"; });
@@ -319,7 +406,7 @@
         const cardBuy = el("section", "c120-param-card");
         const h1 = el("div", "c120-param-head");
         const h1Wrap = el("div");
-        h1Wrap.appendChild(el("h3", "", "⚠️ Compra Legada de Aeronaves"));
+        h1Wrap.appendChild(elIcon("h3", "", "alert", "Compra Legada de Aeronaves", true));
         h1Wrap.appendChild(el("span", "c120-param-sub", "Fluxo automático antigo (mantenha desligado ao usar G3)"));
         h1.appendChild(h1Wrap);
         cardBuy.appendChild(h1);
@@ -332,7 +419,7 @@
         const cardModels = el("section", "c120-param-card");
         const h2 = el("div", "c120-param-head");
         const h2Wrap = el("div");
-        h2Wrap.appendChild(el("h3", "", "🎯 Modelos & Preço do Modo Legado"));
+        h2Wrap.appendChild(elIcon("h3", "", "target", "Modelos & Preço do Modo Legado", true));
         h2Wrap.appendChild(el("span", "c120-param-sub", "Meta legada, modelo fixo e teto sem meta"));
         h2.appendChild(h2Wrap);
         cardModels.appendChild(h2);
@@ -374,7 +461,7 @@
         const cardExp = el("section", "c120-param-card is-wide");
         const h3 = el("div", "c120-param-head");
         const h3Wrap = el("div");
-        h3Wrap.appendChild(el("h3", "", "🧪 Opções Experimentais"));
+        h3Wrap.appendChild(elIcon("h3", "", "flask", "Opções Experimentais", true));
         h3Wrap.appendChild(el("span", "c120-param-sub", "Recursos experimentais isolados da operação principal"));
         h3.appendChild(h3Wrap);
         cardExp.appendChild(h3);
@@ -386,7 +473,7 @@
         grid.appendChild(cardExp);
 
         const footer = el("div", "c120-param-footer");
-        const saveLegacyBtn = el("button", "c120-btn c120-btn-primary", "💾 Salvar valores legados");
+        const saveLegacyBtn = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar valores legados", true);
         saveLegacyBtn.type = "button";
         saveLegacyBtn.addEventListener("click", async () => {
           saveLegacyBtn.disabled = true;
@@ -447,7 +534,7 @@
         // Security callout
         const callout = el("div", "c120-param-callout");
         const left = el("div");
-        left.appendChild(el("strong", "", "🔐 Conta do Jogo & Bot do Telegram (Preenchimento Seguro)"));
+        left.appendChild(elIcon("strong", "", "key", "Conta do Jogo & Bot do Telegram (Preenchimento Seguro)", true));
         left.appendChild(el("span", "",
           "Senhas e tokens são gravados localmente em secrets.ini (permissão privada 0600), nunca aparecem em texto puro após salvos e nunca vão para os logs."));
         callout.appendChild(left);
@@ -457,17 +544,17 @@
         const loginCard = el("section", "c120-param-card");
         const lHead = el("div", "c120-param-head");
         const lHeadLeft = el("div");
-        lHeadLeft.appendChild(el("h3", "", "✈️ Conta do Jogo (AM4)"));
+        lHeadLeft.appendChild(elIcon("h3", "", "plane", "Conta do Jogo (AM4)", true));
         lHeadLeft.appendChild(el("span", "c120-param-sub", "E-mail e senha usados pelo navegador do bot"));
         const lBadge = el("span", "c120-badge " + (st.login.has_username && st.login.has_password ? "c120-ok" : "c120-warning"),
-          st.login.has_username && st.login.has_password ? "Configurada ✓" : "Incompleta");
+          st.login.has_username && st.login.has_password ? "Configurada" : "Incompleta");
         lHead.appendChild(lHeadLeft);
         lHead.appendChild(lBadge);
         loginCard.appendChild(lHead);
 
         const lCurrent = el("p", "c120-card-sub",
           st.login.has_username
-            ? ("Atual: " + st.login.username_masked + " · Senha: " + (st.login.has_password ? "salva ✓ (oculta)" : "não definida"))
+            ? ("Atual: " + st.login.username_masked + " · Senha: " + (st.login.has_password ? "salva (oculta)" : "não definida"))
             : "Nenhuma conta salva em secrets.ini ainda.");
         loginCard.appendChild(lCurrent);
 
@@ -502,13 +589,14 @@
         pwdInp.placeholder = st.login.has_password
           ? "•••••••• (deixe vazio para manter a senha atual)"
           : "Digite a senha da conta AM4";
-        const pwdEye = el("button", "c120-btn c120-btn-sm", "👁");
+        const pwdEye = elIcon("button", "c120-btn c120-btn-sm", "eye", "", true);
         pwdEye.type = "button";
         pwdEye.title = "Mostrar/ocultar senha enquanto digita";
+        pwdEye.setAttribute("aria-label", "Mostrar ou ocultar senha");
         pwdEye.addEventListener("click", () => {
           const showing = pwdInp.type === "text";
           pwdInp.type = showing ? "password" : "text";
-          pwdEye.textContent = showing ? "👁" : "🙈";
+          setIconText(pwdEye, showing ? "eye" : "eyeOff", "", true);
         });
         pwdWrap.appendChild(pwdInp);
         pwdWrap.appendChild(pwdEye);
@@ -519,9 +607,9 @@
         lForm.appendChild(lGrid);
 
         const lActions = el("div", "c120-actions");
-        const btnSaveLogin = el("button", "c120-btn c120-btn-primary", "💾 Salvar conta do jogo");
+        const btnSaveLogin = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar conta do jogo", true);
         btnSaveLogin.type = "submit";
-        const btnClearLogin = el("button", "c120-btn c120-btn-danger", "🗑️ Esquecer login");
+        const btnClearLogin = elIcon("button", "c120-btn c120-btn-danger", "trash", "Esquecer login", true);
         btnClearLogin.type = "button";
         lActions.appendChild(btnSaveLogin);
         lActions.appendChild(btnClearLogin);
@@ -541,13 +629,13 @@
             });
             pwdInp.value = "";
             pwdInp.type = "password";
-            pwdEye.textContent = "👁";
+            setIconText(pwdEye, "eye", "", true);
             userInp.value = "";
             const nextSt = (res && res.status && res.status.login) || {};
             lBadge.className = "c120-badge " + (nextSt.has_username && nextSt.has_password ? "c120-ok" : "c120-warning");
-            lBadge.textContent = nextSt.has_username && nextSt.has_password ? "Configurada ✓" : "Incompleta";
+            lBadge.textContent = nextSt.has_username && nextSt.has_password ? "Configurada" : "Incompleta";
             lCurrent.textContent = nextSt.has_username
-              ? ("Atual: " + nextSt.username_masked + " · Senha: salva ✓ (oculta)")
+              ? ("Atual: " + nextSt.username_masked + " · Senha: salva (oculta)")
               : "Nenhuma conta salva.";
             lMsg.className = "c120-status-msg ok";
             lMsg.textContent = res.message || "Conta do jogo salva com segurança!";
@@ -585,10 +673,10 @@
         const tgCard = el("section", "c120-param-card");
         const tHead = el("div", "c120-param-head");
         const tHeadLeft = el("div");
-        tHeadLeft.appendChild(el("h3", "", "📨 Bot do Telegram & Chat ID"));
+        tHeadLeft.appendChild(elIcon("h3", "", "send", "Bot do Telegram & Chat ID", true));
         tHeadLeft.appendChild(el("span", "c120-param-sub", "Configure o bot e descubra o Chat ID direto por aqui"));
         const tBadge = el("span", "c120-badge " + (st.telegram.enabled ? "c120-ok" : "c120-warning"),
-          st.telegram.enabled ? "Conectado ✓" : "Pendente");
+          st.telegram.enabled ? "Conectado" : "Pendente");
         tHead.appendChild(tHeadLeft);
         tHead.appendChild(tBadge);
         tgCard.appendChild(tHead);
@@ -614,13 +702,14 @@
         tokInp.placeholder = st.telegram.has_bot_token
           ? "•••••••• (deixe vazio para manter o token atual)"
           : "123456789:ABCdefGHIjklMNOpqrsTUVwxyz";
-        const tokEye = el("button", "c120-btn c120-btn-sm", "👁");
+        const tokEye = elIcon("button", "c120-btn c120-btn-sm", "eye", "", true);
         tokEye.type = "button";
         tokEye.title = "Mostrar/ocultar token enquanto cola";
+        tokEye.setAttribute("aria-label", "Mostrar ou ocultar token");
         tokEye.addEventListener("click", () => {
           const showing = tokInp.type === "text";
           tokInp.type = showing ? "password" : "text";
-          tokEye.textContent = showing ? "👁" : "🙈";
+          setIconText(tokEye, showing ? "eye" : "eyeOff", "", true);
         });
         tokWrap.appendChild(tokInp);
         tokWrap.appendChild(tokEye);
@@ -644,10 +733,10 @@
 
         // Chat ID Auto-Discovery Box
         const discoverBox = el("div", "c120-chat-discover");
-        discoverBox.appendChild(el("strong", "", "🔍 Não sabe o Chat ID? Descubra pelo próprio bot:"));
+        discoverBox.appendChild(elIcon("strong", "efb-ico-label", "search", "Não sabe o Chat ID? Descubra pelo próprio bot:", true));
         discoverBox.appendChild(el("p", "c120-card-sub",
           "1) Cole o Bot Token acima (ou use o já salvo). 2) Abra o Telegram e envie /start ou «oi» para o seu bot. 3) Clique no botão abaixo."));
-        const btnDetect = el("button", "c120-btn", "🔍 Detectar Chat ID pelo bot");
+        const btnDetect = elIcon("button", "c120-btn", "search", "Detectar Chat ID pelo bot", true);
         btnDetect.type = "button";
         btnDetect.style.marginTop = "8px";
         discoverBox.appendChild(btnDetect);
@@ -700,9 +789,9 @@
         });
 
         const tActions = el("div", "c120-actions");
-        const btnSaveTg = el("button", "c120-btn c120-btn-primary", "💾 Salvar Telegram");
+        const btnSaveTg = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar Telegram", true);
         btnSaveTg.type = "button";
-        const btnTestTg = el("button", "c120-btn", "📨 Enviar teste");
+        const btnTestTg = elIcon("button", "c120-btn", "send", "Enviar teste", true);
         btnTestTg.type = "button";
         tActions.appendChild(btnSaveTg);
         tActions.appendChild(btnTestTg);
@@ -720,10 +809,10 @@
             });
             tokInp.value = "";
             tokInp.type = "password";
-            tokEye.textContent = "👁";
+            setIconText(tokEye, "eye", "", true);
             const nextTg = (res && res.status && res.status.telegram) || {};
             tBadge.className = "c120-badge " + (nextTg.enabled ? "c120-ok" : "c120-warning");
-            tBadge.textContent = nextTg.enabled ? "Conectado ✓" : "Pendente";
+            tBadge.textContent = nextTg.enabled ? "Conectado" : "Pendente";
             tCurrent.textContent = nextTg.has_bot_token
               ? ("Token atual: " + nextTg.bot_token_masked + " · Chat ID: " + (nextTg.chat_id || "não definido"))
               : "Nenhum Bot Token configurado.";
@@ -775,7 +864,7 @@
       const tabsBar = document.getElementById("tabs");
       if (!tabsBar) return;
       if (!document.getElementById("c120AccountTabBtn")) {
-        const accBtn = el("button", "", "🔐 Conta & Acesso");
+        const accBtn = elIcon("button", "", "key", "Conta & Acesso", true);
         accBtn.type = "button";
         accBtn.id = "c120AccountTabBtn";
         accBtn.setAttribute("role", "tab");
@@ -784,7 +873,7 @@
         tabsBar.appendChild(accBtn);
       }
       if (!document.getElementById("c120LegacyTabBtn")) {
-        const btn = el("button", "", "🏛️ Legado");
+        const btn = elIcon("button", "", "archive", "Legado", true);
         btn.type = "button";
         btn.id = "c120LegacyTabBtn";
         btn.setAttribute("role", "tab");
@@ -837,9 +926,9 @@
         if (tabKey === "Aeronaves") {
           const callout = el("div", "c120-param-callout");
           const left = el("div");
-          left.appendChild(el("strong", "", "🛒 Nova Compra de Aeronaves (Assistida G3 / Política)"));
+          left.appendChild(elIcon("strong", "", "plane", "Central de Compra de Aeronaves (Assistida G3 / Política)", true));
           left.appendChild(el("span", "",
-            "Configure teto de gasto, modelo, aviso no Telegram e compre passo a passo em um só lugar. Opções da compra antiga foram movidas para a aba 🏛️ Legado."));
+            "Configure teto de gasto, modelo, aviso no Telegram e compre passo a passo em um só lugar. Opções da compra antiga foram movidas para a aba Legado."));
           const goBtn = el("button", "c120-btn c120-btn-primary", "Abrir Central de Compra →");
           goBtn.type = "button";
           goBtn.addEventListener("click", () => { location.hash = "#purchase"; });
@@ -863,7 +952,7 @@
           const card = el("section", "c120-param-card" + (def.wide ? " is-wide" : ""));
           const head = el("div", "c120-param-head");
           const titleWrap = el("div");
-          titleWrap.appendChild(el("h3", "", def.title));
+          titleWrap.appendChild(elIcon("h3", "", def.icon, def.title, true));
           if (def.sub) titleWrap.appendChild(el("span", "c120-param-sub", def.sub));
           head.appendChild(titleWrap);
           card.appendChild(head);
@@ -1006,19 +1095,19 @@
     // 3 Mode Cards
     const modeGrid = el("div", "c120-mode-cards");
     const modeDefs = [
-      ["analyze", "🔍 Somente Analisar", "Apenas estuda rotas e calcula lucros. Nenhuma compra é executada."],
-      ["approval", "🛡️ Aprovação Assistida (G3)", "Recomendado: você valida a rota e o preço real no jogo e confirma cada compra."],
-      ["autonomous", "🤖 Autônomo (Dentro dos Limites)", "Prepara a política para compras automáticas respeitando os tetos abaixo."],
+      ["analyze", "search", "Somente Analisar", "Apenas estuda rotas e calcula lucros. Nenhuma compra é executada."],
+      ["approval", "shield", "Aprovação Assistida (G3)", "Recomendado: você valida a rota e o preço real no jogo e confirma cada compra."],
+      ["autonomous", "cpu", "Autônomo (Dentro dos Limites)", "Prepara a política para compras automáticas respeitando os tetos abaixo."],
     ];
     const modeBtns = new Map();
     function setModeUI(mode) {
       selectedMode = mode;
       for (const [m, b] of modeBtns.entries()) b.classList.toggle("is-selected", m === mode);
     }
-    for (const [key, title, desc] of modeDefs) {
+    for (const [key, iconName, title, desc] of modeDefs) {
       const btn = el("button", "c120-mode-card");
       btn.type = "button";
-      btn.appendChild(el("strong", "", title));
+      btn.appendChild(elIcon("strong", "", iconName, title, true));
       btn.appendChild(el("span", "", desc));
       btn.addEventListener("click", () => setModeUI(key));
       modeBtns.set(key, btn);
@@ -1079,14 +1168,14 @@
     }
     const tPlanning = makeToggle("pOptPlanning", "Habilitar planejamento inteligente", "Analisa caixa, hangar e melhores rotas");
     const tNewBuy = makeToggle("pOptNewBuy", "Permitir compras pela nova política", "Libera compra assistida/autônoma conforme gate");
-    const tTelegram = makeToggle("pOptTelegramAircraft", "📨 Avisar no Telegram ao comprar", "Envia modelo, matrícula, rota e custo");
+    const tTelegram = makeToggle("pOptTelegramAircraft", "Avisar no Telegram ao comprar", "Envia modelo, matrícula, rota e custo");
     cfgCard.appendChild(togglesGrid);
 
     const legacyAlert = el("div", "c120-param-callout");
     legacyAlert.hidden = true;
     legacyAlert.style.marginBottom = "12px";
     const legacyAlertText = el("div");
-    legacyAlertText.appendChild(el("strong", "", "⚠️ Compra legada automática está ATIVADA"));
+    legacyAlertText.appendChild(elIcon("strong", "", "alert", "Compra legada automática está ATIVADA", true));
     legacyAlertText.appendChild(el("span", "", "Desative para evitar conflito com a nova política (ou gerencie em Parâmetros → Legado)."));
     const btnDisableLegacy = el("button", "c120-btn c120-btn-danger c120-btn-sm", "Desligar compra legada");
     btnDisableLegacy.type = "button";
@@ -1127,9 +1216,9 @@
 
     // Save + Stop actions
     const cfgActions = el("div", "c120-actions");
-    const btnSaveCfg = el("button", "c120-btn c120-btn-primary", "💾 Salvar configuração de compra");
+    const btnSaveCfg = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar configuração de compra", true);
     btnSaveCfg.type = "button";
-    const btnStopAll = el("button", "c120-btn c120-btn-danger", "🛑 Suspender todas as compras");
+    const btnStopAll = elIcon("button", "c120-btn c120-btn-danger", "ban", "Suspender todas as compras", true);
     btnStopAll.type = "button";
     cfgActions.appendChild(btnSaveCfg);
     cfgActions.appendChild(btnStopAll);
@@ -1182,7 +1271,7 @@
     s2Title.appendChild(el("span", "c120-step-num", "2"));
     s2Title.appendChild(el("span", "", "Validar rota e cotar preço real no jogo (somente leitura · US$ 0)"));
     step2.appendChild(s2Title);
-    const btnValidateQuote = el("button", "c120-btn c120-btn-primary", "🔍 Validar Rota & Cotar Preço Real no Jogo");
+    const btnValidateQuote = elIcon("button", "c120-btn c120-btn-primary", "search", "Validar Rota & Cotar Preço Real no Jogo", true);
     btnValidateQuote.type = "button";
     step2.appendChild(btnValidateQuote);
     const quoteBox = el("div", "c120-quote-box");
@@ -1203,7 +1292,7 @@
     confirmLabel.appendChild(confirmChk);
     confirmLabel.appendChild(el("span", "", "Confirmo que revisei o modelo, motor, hub de entrega, rota, cabine Y/J/F e o valor exato cotado no Passo 2."));
     step3.appendChild(confirmLabel);
-    const btnBuyNow = el("button", "c120-btn c120-btn-primary", "🛒 Comprar 1 Aeronave Agora (G3)");
+    const btnBuyNow = elIcon("button", "c120-btn c120-btn-primary", "plane", "Comprar 1 Aeronave Agora (G3)", true);
     btnBuyNow.type = "button";
     btnBuyNow.disabled = true;
     step3.appendChild(btnBuyNow);
@@ -1642,7 +1731,7 @@
 
         quoteBox.className = "c120-quote-box is-ready";
         quoteBox.replaceChildren();
-        quoteBox.appendChild(el("strong", "", "✅ Conferência Oficial do Jogo Aprovada (Somente Leitura)"));
+        quoteBox.appendChild(elIcon("strong", "efb-ico-label", "check", "Conferência Oficial do Jogo Aprovada (Somente Leitura)", true));
         const summaryLines = [
           "Aeronave: " + (wModel.inp.selectedOptions[0]?.textContent || ("#" + modelId)) + " · Motor: " + (wEngine.inp.selectedOptions[0]?.textContent || ("#" + engineId)),
           "Hub de entrega: " + (hubMatch.label || originId) + " · Rota: " + (detail.origin_code || originId) + " → " + (detail.destination_code || destId) + " (0 aviões na rota, sem evento)",
@@ -1656,7 +1745,7 @@
         btnBuyNow.disabled = true;
       } catch (err) {
         quoteBox.className = "c120-quote-box is-error";
-        quoteBox.textContent = "❌ Não foi possível validar agora: " + err.message + " (se o worker estiver ocupado em um ciclo, aguarde alguns segundos e tente novamente).";
+        quoteBox.textContent = "Não foi possível validar agora: " + err.message + " (se o worker estiver ocupado em um ciclo, aguarde alguns segundos e tente novamente).";
       } finally {
         btnValidateQuote.disabled = false;
       }
@@ -1674,7 +1763,7 @@
         const ok = res.state === "CONFIRMED" || res.state === "SUBMITTED" || res.isolated_checkout_debit === true;
         buyResultMsg.className = "c120-status-msg " + (ok ? "ok" : "err");
         if (ok) {
-          buyResultMsg.textContent = "✅ Encomenda enviada! Estado: " + res.state
+          buyResultMsg.textContent = "Encomenda enviada! Estado: " + res.state
             + (res.isolated_checkout_debit ? " · Débito confirmado no extrato" : "")
             + (res.telegram_notified ? " · Aviso enviado no Telegram" : "")
             + (res.post_delivery_registered ? " · Rota pós-entrega agendada" : "");
@@ -1813,7 +1902,7 @@
       saveOpenState(stateMap);
     }
 
-    function registerSection(id, shortLabel, title, hint, openDefault, nodes) {
+    function registerSection(id, iconName, shortLabel, title, hint, openDefault, nodes) {
       const sec = buildAccordion(id, title, hint, openDefault, stateMap);
       for (const node of nodes) {
         if (node) sec.body.appendChild(node);
@@ -1823,8 +1912,9 @@
       });
       sections.push(sec);
 
-      const pill = el("button", "c120-pill" + (sec.wrap.classList.contains("is-open") ? " is-open" : ""), shortLabel);
+      const pill = elIcon("button", "c120-pill" + (sec.wrap.classList.contains("is-open") ? " is-open" : ""), iconName, shortLabel, true);
       pill.type = "button";
+      pill.dataset.hubSection = id;
       pill.addEventListener("click", () => {
         const nextOpen = !sec.wrap.classList.contains("is-open");
         setSectionOpen(sec, nextOpen);
@@ -1838,46 +1928,55 @@
     const cockpitHost = el("div");
     cockpitHost.id = "cockpit120Section";
     const secCockpit = registerSection(
-      "cockpit120", "⚡ Cockpit 120%",
+      "cockpit120", "radar", "Cockpit 120%",
       "Cockpit 120% · Prontidão G0→G3, Triagem Top Rotas & Lucro",
       "Dados reais e triagem rápida", true, [cockpitHost]
     );
     const secBases = registerSection(
-      "bases", "🏢 Bases",
+      "bases", "building", "Bases",
       "Bases Adquiridas (Operação nas Rotas & Base Permanente)",
       "Ocultar/mostrar lista de hubs", false,
       [hubsSearchControls, hubsCoverage, hubsCount, hubsGrid]
     );
     const secDemand = registerSection(
-      "demand", "🔍 Demanda",
+      "demand", "search", "Demanda",
       "Varredura Nativa de Demanda & Pesquisa Histórica",
       "Coleta 117k pares e histórico 2020", false,
       [nativeDemand, historicalRoutes]
     );
     const secPolicy = registerSection(
-      "policy", "⚙️ Política",
+      "policy", "sliders", "Política",
       "Controle de Autonomia & Métricas (Modo Completo)",
       "Limites avançados e pesos", false,
       [policyCard, metricsCard]
     );
     const secPlanner = registerSection(
-      "planner", "✈️ Planejador G0",
+      "planner", "plane", "Planejador G0",
       "Próxima Aeronave por Base & Planejador Auditado",
       "Prévia auditada e fila de pesquisa", false,
       [recommendationsCard]
     );
     const secExpansion = registerSection(
-      "expansion", "🌍 Novos Hubs",
+      "expansion", "globe", "Novos Hubs",
       "Novos Hubs & Expansão Externa",
       "Candidatos externos e custos", false,
       [expansionCard]
     );
     const secDiag = registerSection(
-      "diagnostics", "🛠️ Diagnósticos",
+      "diagnostics", "wrench", "Diagnósticos",
       "Base a Confirmar & Diagnósticos do Jogo",
       "Fontes DOM e histórico de voos", false,
       [unconfirmedCard, sourceProbe, historyProbe]
     );
+
+    // Expose hook so Ctrl+K Command Palette can open any Hubs accordion cleanly
+    window.__am4OpenHubSection = function (sectionId) {
+      const target = sections.find(s => s.id === sectionId);
+      if (target) {
+        setSectionOpen(target, true);
+        setTimeout(() => target.wrap.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
+      }
+    };
 
     menuBar.appendChild(el("span", "c120-menu-spacer"));
     const btnOpenAll = el("button", "c120-pill-util", "Mostrar tudo");
@@ -1903,7 +2002,7 @@
     header.appendChild(el("h2", "c120-title", "Telemetria Real · Prontidão G0→G3 & Otimizadores"));
 
     const actions = el("div", "c120-actions");
-    const btnBuyMenu = el("button", "c120-btn c120-btn-primary", "🛒 Comprar / Configurar Aeronave");
+    const btnBuyMenu = elIcon("button", "c120-btn c120-btn-primary", "plane", "Comprar / Configurar Aeronave", true);
     btnBuyMenu.type = "button";
     btnBuyMenu.addEventListener("click", () => { location.hash = "#purchase"; });
     const btnRefresh = el("button", "c120-btn", "↻ Atualizar");
@@ -2203,8 +2302,350 @@
     if (!hubsView.hidden) refreshAll(true);
   }
 
+  // =========================================================================
+  // 4. AVIONICS / EFB SHELL: THEME TOGGLE, UTC CLOCK, SVG CHROME & CTRL+K
+  // =========================================================================
+  function initAvionicsShell() {
+    // 1. Theme state (Cabin Night dark default / Dispatch Day light)
+    function loadSavedTheme() {
+      try {
+        return localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+      } catch (_) {
+        return "dark";
+      }
+    }
+
+    const themeButtons = [];
+    function applyTheme(mode) {
+      const isLight = mode === "light";
+      if (isLight) {
+        document.documentElement.dataset.theme = "light";
+      } else {
+        delete document.documentElement.dataset.theme;
+      }
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", isLight ? "#f1f4f8" : "#0c0f14");
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, isLight ? "light" : "dark");
+      } catch (_) {}
+      for (const btn of themeButtons) {
+        setIconText(btn, isLight ? "moon" : "sun", isLight ? "Cabine" : "Claro", true);
+        btn.title = isLight ? "Alternar para modo Cabine (escuro)" : "Alternar para modo Despacho (claro)";
+      }
+    }
+
+    function toggleTheme() {
+      applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+    }
+
+    // 2. Live UTC / Local Flight Clock
+    const clockNodes = [];
+    function pad2(n) { return n < 10 ? "0" + n : String(n); }
+    function updateClocks() {
+      const now = new Date();
+      const utc = pad2(now.getUTCHours()) + ":" + pad2(now.getUTCMinutes()) + " UTC";
+      const loc = pad2(now.getHours()) + ":" + pad2(now.getMinutes()) + " LOC";
+      for (const node of clockNodes) {
+        node.textContent = "";
+        node.appendChild(svgIcon("clock", true));
+        node.appendChild(document.createTextNode(utc));
+        const sep = el("span", "", "·");
+        node.appendChild(sep);
+        node.appendChild(document.createTextNode(loc));
+      }
+    }
+
+    // 3. Command Palette (Ctrl+K / Cmd+K)
+    function openSettingsTab(tabMatcher, filterQuery) {
+      location.hash = "#parameters";
+      setTimeout(() => {
+        const tabsBar = document.getElementById("tabs");
+        if (tabsBar) {
+          let targetBtn = null;
+          if (tabMatcher === "Conta") targetBtn = document.getElementById("c120AccountTabBtn");
+          else if (tabMatcher === "Legado") targetBtn = document.getElementById("c120LegacyTabBtn");
+          else {
+            targetBtn = Array.from(tabsBar.querySelectorAll("button")).find(b =>
+              (b.textContent || "").toLowerCase().includes(tabMatcher.toLowerCase())
+            );
+          }
+          if (targetBtn) targetBtn.click();
+        }
+        if (filterQuery) {
+          setTimeout(() => {
+            const inp = document.querySelector("#c120ParamsToolbar input");
+            if (inp) {
+              inp.value = filterQuery;
+              inp.dispatchEvent(new Event("input", { bubbles: true }));
+              inp.focus();
+            }
+          }, 80);
+        }
+      }, 60);
+    }
+
+    function openHubSection(sectionId) {
+      location.hash = "#hubs";
+      setTimeout(() => {
+        if (typeof window.__am4OpenHubSection === "function") {
+          window.__am4OpenHubSection(sectionId);
+        }
+      }, 80);
+    }
+
+    const COMMANDS = [
+      // Navigation
+      { group: "Navegação", icon: "gauge", title: "Visão geral", meta: "#overview", kw: "painel inicio dashboard telemetria saldo", run: () => { location.hash = "#overview"; } },
+      { group: "Navegação", icon: "terminal", title: "Registro operacional", meta: "#activity", kw: "logs eventos historico console", run: () => { location.hash = "#activity"; } },
+      { group: "Navegação", icon: "sliders", title: "Parâmetros", meta: "#parameters", kw: "configuracoes ajustes opcoes", run: () => { location.hash = "#parameters"; } },
+      { group: "Navegação", icon: "route", title: "Rotas e aeronaves", meta: "#routes", kw: "malha frota duplicidades", run: () => { location.hash = "#routes"; } },
+      { group: "Navegação", icon: "building", title: "Hubs e Aeronaves", meta: "#hubs", kw: "bases cockpit 120 expansao demanda", run: () => { location.hash = "#hubs"; } },
+      { group: "Navegação", icon: "plane", title: "Compra de Aeronaves (Gate G3)", meta: "#purchase", kw: "comprar encomenda a380 motor teto politica", run: () => { location.hash = "#purchase"; } },
+
+      // Parameter tabs
+      { group: "Parâmetros", icon: "fuel", title: "Mercado · Combustível, CO₂ e ciclos", meta: "Aba", kw: "fuel preco estoque percentil ciclo intervalo", run: () => openSettingsTab("Mercado") },
+      { group: "Parâmetros", icon: "wrench", title: "Frota · Manutenção, rotas e hangar", meta: "Aba", kw: "reparo a-check assentos oficina pista reserva", run: () => openSettingsTab("Frota") },
+      { group: "Parâmetros", icon: "layers", title: "Aeronaves · Motorização e catálogo", meta: "Aba", kw: "motor trent catalogo variantes", run: () => openSettingsTab("Aeronaves") },
+      { group: "Parâmetros", icon: "cpu", title: "Opções · Decolagens, headless e simulação", meta: "Aba", kw: "depart dry_run marketing checklist reiniciar", run: () => openSettingsTab("Opções") },
+      { group: "Parâmetros", icon: "bell", title: "Telegram · Filtros de notificações", meta: "Aba", kw: "avisos resumo diario alertas compra", run: () => openSettingsTab("Telegram") },
+      { group: "Parâmetros", icon: "key", title: "Conta & Acesso · Login AM4 e Chat ID Telegram", meta: "Seguro", kw: "email senha segredo secrets bot token detectar", run: () => openSettingsTab("Conta") },
+      { group: "Parâmetros", icon: "archive", title: "Legado · Compra antiga e experimental", meta: "Legado", kw: "autobuy goal_model experimental", run: () => openSettingsTab("Legado") },
+
+      // Hubs & Cockpit 120%
+      { group: "Hubs & Cockpit", icon: "radar", title: "Cockpit 120% · Triagem, Cost Index e Substituição", meta: "Hubs", kw: "top rotas lucro ci calibracao a9 prontidao", run: () => openHubSection("cockpit120") },
+      { group: "Hubs & Cockpit", icon: "building", title: "Bases Adquiridas", meta: "Hubs", kw: "aeroportos hubs proprios operacao", run: () => openHubSection("bases") },
+      { group: "Hubs & Cockpit", icon: "search", title: "Demanda Nativa & Pesquisa Histórica", meta: "Hubs", kw: "sqlite varredura pares", run: () => openHubSection("demand") },
+      { group: "Hubs & Cockpit", icon: "plane", title: "Planejador G0 & Próxima Aeronave", meta: "Hubs", kw: "recomendacao auditoria", run: () => openHubSection("planner") },
+      { group: "Hubs & Cockpit", icon: "globe", title: "Novos Hubs & Expansão Externa", meta: "Hubs", kw: "comprar hub externo", run: () => openHubSection("expansion") },
+
+      // Quick Actions
+      { group: "Ações rápidas", icon: "play", title: "Iniciar bot", meta: "Comando", kw: "start rodar ligar", run: () => { const b = document.getElementById("btnStart"); if (b && !b.disabled) b.click(); } },
+      { group: "Ações rápidas", icon: "stop", title: "Parar bot", meta: "Comando", kw: "stop pausar desligar", run: () => { const b = document.getElementById("btnStop"); if (b && !b.disabled) b.click(); } },
+      { group: "Ações rápidas", icon: "refresh", title: "Executar ciclo agora", meta: "Comando", kw: "verificar agora run_now", run: () => { const b = document.getElementById("btnNow"); if (b && !b.disabled) b.click(); } },
+      { group: "Ações rápidas", icon: "sun", title: "Alternar tema (Cabine Escuro / Despacho Claro)", meta: "Tema", kw: "light dark modo claro escuro", run: () => toggleTheme() },
+    ];
+
+    let cmdBackdrop = null;
+    let cmdInput = null;
+    let cmdList = null;
+    let filtered = COMMANDS.slice();
+    let selectedIdx = 0;
+
+    function closeCmdPalette() {
+      if (cmdBackdrop) cmdBackdrop.hidden = true;
+    }
+
+    function renderCmdList() {
+      if (!cmdList) return;
+      cmdList.replaceChildren();
+      if (!filtered.length) {
+        cmdList.appendChild(el("div", "efb-cmd-empty", "Nenhum comando ou seção encontrado."));
+        return;
+      }
+      if (selectedIdx >= filtered.length) selectedIdx = 0;
+      if (selectedIdx < 0) selectedIdx = filtered.length - 1;
+
+      let lastGroup = "";
+      filtered.forEach((item, idx) => {
+        if (item.group !== lastGroup) {
+          lastGroup = item.group;
+          cmdList.appendChild(el("div", "efb-cmd-group", item.group));
+        }
+        const btn = el("button", "efb-cmd-item" + (idx === selectedIdx ? " is-selected" : ""));
+        btn.type = "button";
+        const left = el("span", "efb-cmd-item-left");
+        left.appendChild(svgIcon(item.icon, true));
+        left.appendChild(document.createTextNode(item.title));
+        btn.appendChild(left);
+        btn.appendChild(el("span", "efb-cmd-item-meta", item.meta || ""));
+        btn.addEventListener("mouseenter", () => {
+          selectedIdx = idx;
+          Array.from(cmdList.querySelectorAll(".efb-cmd-item")).forEach((n, i) =>
+            n.classList.toggle("is-selected", i === selectedIdx)
+          );
+        });
+        btn.addEventListener("click", () => {
+          closeCmdPalette();
+          item.run();
+        });
+        cmdList.appendChild(btn);
+      });
+    }
+
+    function openCmdPalette() {
+      if (!cmdBackdrop) {
+        cmdBackdrop = el("div", "efb-cmd-backdrop");
+        cmdBackdrop.id = "efbCmdPalette";
+        cmdBackdrop.addEventListener("click", ev => {
+          if (ev.target === cmdBackdrop) closeCmdPalette();
+        });
+        const dialog = el("div", "efb-cmd-dialog");
+        dialog.setAttribute("role", "dialog");
+        dialog.setAttribute("aria-modal", "true");
+        dialog.setAttribute("aria-label", "Paleta de comandos");
+
+        const head = el("div", "efb-cmd-head");
+        head.appendChild(svgIcon("search", false));
+        cmdInput = el("input", "efb-cmd-input");
+        cmdInput.type = "search";
+        cmdInput.placeholder = "Ir para aba, buscar parâmetro ou acionar comando...";
+        cmdInput.setAttribute("aria-label", "Buscar comando");
+        const escHint = el("span", "efb-kbd", "ESC");
+        head.appendChild(cmdInput);
+        head.appendChild(escHint);
+        dialog.appendChild(head);
+
+        cmdList = el("div", "efb-cmd-list");
+        dialog.appendChild(cmdList);
+
+        const foot = el("div", "efb-cmd-foot");
+        foot.appendChild(el("span", "", "↑↓ navegar · Enter abrir"));
+        foot.appendChild(el("span", "", "AM/04 · EFB Command"));
+        dialog.appendChild(foot);
+
+        cmdBackdrop.appendChild(dialog);
+        document.body.appendChild(cmdBackdrop);
+
+        cmdInput.addEventListener("input", () => {
+          const q = (cmdInput.value || "").trim().toLowerCase();
+          filtered = !q
+            ? COMMANDS.slice()
+            : COMMANDS.filter(c =>
+                (c.title + " " + c.group + " " + (c.kw || "")).toLowerCase().includes(q)
+              );
+          selectedIdx = 0;
+          renderCmdList();
+        });
+
+        cmdInput.addEventListener("keydown", ev => {
+          if (ev.key === "ArrowDown") {
+            ev.preventDefault();
+            selectedIdx = (selectedIdx + 1) % Math.max(1, filtered.length);
+            renderCmdList();
+          } else if (ev.key === "ArrowUp") {
+            ev.preventDefault();
+            selectedIdx = (selectedIdx - 1 + Math.max(1, filtered.length)) % Math.max(1, filtered.length);
+            renderCmdList();
+          } else if (ev.key === "Enter" && filtered[selectedIdx]) {
+            ev.preventDefault();
+            const chosen = filtered[selectedIdx];
+            closeCmdPalette();
+            chosen.run();
+          } else if (ev.key === "Escape") {
+            ev.preventDefault();
+            closeCmdPalette();
+          }
+        });
+      }
+      cmdBackdrop.hidden = false;
+      cmdInput.value = "";
+      filtered = COMMANDS.slice();
+      selectedIdx = 0;
+      renderCmdList();
+      setTimeout(() => cmdInput && cmdInput.focus(), 10);
+    }
+
+    document.addEventListener("keydown", ev => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+        ev.preventDefault();
+        if (cmdBackdrop && !cmdBackdrop.hidden) closeCmdPalette();
+        else openCmdPalette();
+      } else if (ev.key === "Escape" && cmdBackdrop && !cmdBackdrop.hidden) {
+        closeCmdPalette();
+      }
+    });
+
+    // 4. Upgrade every workspace .topline with Flight Clock + Ctrl+K trigger + Theme toggle
+    for (const topline of Array.from(document.querySelectorAll(".workspace .topline"))) {
+      if (topline.querySelector(".efb-top-right")) continue;
+      const right = el("div", "efb-top-right");
+
+      const clock = el("span", "efb-clock");
+      clockNodes.push(clock);
+
+      const cmdBtn = el("button", "efb-cmd-trigger");
+      cmdBtn.type = "button";
+      cmdBtn.appendChild(svgIcon("search", true));
+      cmdBtn.appendChild(document.createTextNode("Comandos"));
+      cmdBtn.appendChild(el("span", "efb-kbd", "Ctrl K"));
+      cmdBtn.addEventListener("click", openCmdPalette);
+
+      const themeBtn = el("button", "efb-theme-btn");
+      themeBtn.type = "button";
+      themeBtn.addEventListener("click", toggleTheme);
+      themeButtons.push(themeBtn);
+
+      right.appendChild(clock);
+      right.appendChild(cmdBtn);
+      right.appendChild(themeBtn);
+      topline.appendChild(right);
+    }
+
+    // 5. Decorate Sidebar nav links, KPI labels, Dry-Run badge & native Settings tabs with SVG icons
+    const NAV_ICONS = {
+      "#overview": "gauge",
+      "#activity": "terminal",
+      "#parameters": "sliders",
+      "#routes": "route",
+      "#hubs": "building",
+      "#purchase": "plane",
+    };
+    for (const link of Array.from(document.querySelectorAll(".nav-list a"))) {
+      if (link.querySelector(".efb-ico")) continue;
+      const href = link.getAttribute("href") || "";
+      const iconName = NAV_ICONS[href];
+      if (iconName) {
+        link.insertBefore(svgIcon(iconName, false), link.firstChild);
+      }
+    }
+
+    const KPI_ICONS = ["wallet", "star", "fuel", "leaf", "plane", "target"];
+    const kpiLabels = Array.from(document.querySelectorAll(".kpis .tile .label"));
+    kpiLabels.forEach((lab, idx) => {
+      const clean = stripLeadingSymbols(lab.textContent);
+      setIconText(lab, KPI_ICONS[idx] || "gauge", clean, true);
+    });
+
+    const dryBadge = document.getElementById("dry");
+    if (dryBadge) {
+      setIconText(dryBadge, "flask", stripLeadingSymbols(dryBadge.textContent) || "Simulação", true);
+    }
+
+    const TAB_ICON_MAP = [
+      ["mercado", "fuel"], ["market", "fuel"],
+      ["frota", "wrench"], ["fleet", "wrench"],
+      ["aeronaves", "plane"], ["aircraft", "plane"],
+      ["opções", "sliders"], ["options", "sliders"],
+      ["telegram", "bell"],
+    ];
+    function decorateNativeTabs() {
+      const tabsBar = document.getElementById("tabs");
+      if (!tabsBar) return;
+      for (const btn of Array.from(tabsBar.querySelectorAll("button"))) {
+        if (btn.id === "c120AccountTabBtn" || btn.id === "c120LegacyTabBtn") continue;
+        if (btn.querySelector(".efb-ico")) continue;
+        const clean = stripLeadingSymbols(btn.textContent);
+        const low = clean.toLowerCase();
+        const pair = TAB_ICON_MAP.find(([key]) => low.includes(key));
+        if (pair) {
+          setIconText(btn, pair[1], clean, true);
+        }
+      }
+    }
+    const tabsBar = document.getElementById("tabs");
+    if (tabsBar) {
+      decorateNativeTabs();
+      const tabObs = new MutationObserver(() => decorateNativeTabs());
+      tabObs.observe(tabsBar, { childList: true });
+    }
+
+    applyTheme(loadSavedTheme());
+    updateClocks();
+    setInterval(updateClocks, 1000);
+  }
+
   function boot() {
-    for (const fn of [enhanceSettingsView, organizeHubsView, mountPurchaseView]) {
+    for (const fn of [initAvionicsShell, enhanceSettingsView, organizeHubsView, mountPurchaseView]) {
       try {
         fn();
       } catch (err) {
