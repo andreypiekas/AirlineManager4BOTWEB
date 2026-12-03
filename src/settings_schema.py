@@ -58,6 +58,7 @@ FLEET_SWITCHES = [
     ("auto_hangar", "Ampliar o hangar quando estiver cheio"),
     ("auto_seats", "Assentos executiva / primeira conforme a demanda"),
     ("auto_mods", "Melhorias: velocidade, combustível e CO₂"),
+    ("optimal_ticket_pricing", "Precificação ótima de passagens (acima do Autoprice)"),
 ]
 AIRCRAFT_SWITCHES = [
     ("collect_engine_catalog", "Pesquisar variantes de motores (somente leitura)"),
@@ -74,6 +75,7 @@ OPTION_SWITCHES = [
     ("autobuy_co2", "Comprar CO₂"),
     ("auto_marketing", "Campanhas de reputação"),
     ("marketing_eco", "Campanha ecológica"),
+    ("marketing_sync_waves", "Sincronizar marketing com ondas de decolagem"),
     ("auto_checklist", "Monitorar a lista de tarefas do jogo"),
     ("start_on_launch", "Iniciar o bot ao abrir"),
     ("keep_session", "Manter a sessão do navegador"),

@@ -74,6 +74,15 @@ from audited_game_snapshot import replay_external_research_page, replay_research
 from planning_cycle import planning_cycle_summary
 from expansion_feasibility import assess_expansion
 from settings_schema import ALL_FIELDS, ALL_SWITCHES, OPTION_DEFAULTS, TABS, TEXT_SETTINGS, clamp_settings, parse_int
+from assisted_approval_bridge import AssistedApprovalStore, build_readiness_semaphore
+from cost_index_optimizer import recommend_cost_index
+from fleet_replacement import evaluate_fleet_replacement
+from flight_history_calibration import FlightHistoryCalibrator
+from gamemode import EASY, REALISM
+from maintenance_ledger import MaintenanceLedger, conservative_cash_summary
+from post_delivery_routing import PostDeliveryRoutingStore
+from staff_advisor import analyze_staff
+from two_stage_screening import screen_native_demand
 
 if TYPE_CHECKING:
     from bot import Bot
@@ -83,6 +92,10 @@ if TYPE_CHECKING:
 log = logging.getLogger("am4bot.app")
 
 PAGE = Path("assets/web/index.html")
+STATIC_ASSETS = {
+    "/assets/cockpit120.css": (Path("assets/web/css/cockpit120.css"), "text/css; charset=utf-8"),
+    "/assets/cockpit120.js": (Path("assets/web/js/cockpit120.js"), "application/javascript; charset=utf-8"),
+}
 COOKIE = "am4token"
 MAX_BODY = 64 * 1024
 
@@ -751,6 +764,192 @@ class WebDashboard:
         log.warning("Novas aquisições de aeronaves/hubs suspensas manualmente pelo painel.")
         return True, "Novas compras de aeronaves e hubs suspensas, incluindo a compra automática legada."
 
+    def investment_readiness(self) -> dict:
+        """Return the G0 -> G3 readiness semaphore, conservative free cash and worker telemetry."""
+        policy = InvestmentPolicy.from_config(self.cfg)
+        stats = self.bot.stats()
+        state = load_state()
+        gross_cash = stats.money
+        if gross_cash is None:
+            samples = state.get("money_samples") or []
+            gross_cash = samples[-1][1] if samples else None
+        reserve = self.cfg.get_int("settings", "cash_reserve", 100000)
+        pending_maint: list[dict] = []
+        snap = snapshot_summary()
+        obs = snap.get("fleet_commitment_observations") if isinstance(snap, dict) else None
+        if isinstance(obs, dict):
+            rows = (obs.get("pending") or {}).get("rows")
+            if isinstance(rows, list):
+                pending_maint = [r for r in rows if isinstance(r, dict) and r.get("status") == "maintenance"]
+        free_cash = conservative_cash_summary(
+            gross_cash_usd=gross_cash if type(gross_cash) is int else None,
+            cash_reserve_usd=reserve,
+            pending_maintenance=pending_maint,
+            ledger=MaintenanceLedger(),
+        )
+        journal_unresolved = len(InvestmentJournal(profile_id=paths.current().label).unresolved()["intents"])
+        semaphore = build_readiness_semaphore(
+            policy=policy,
+            free_cash_summary=free_cash,
+            hangar_free=stats.hangar_free,
+            journal_unresolved_count=journal_unresolved,
+        )
+        return {
+            "profile_id": paths.current().label,
+            "semaphore": semaphore,
+            "conservative_cash": free_cash,
+            "worker_activity": self.bot.worker_activity() if hasattr(self.bot, "worker_activity") else None,
+            "post_delivery_awaiting": PostDeliveryRoutingStore().awaiting(),
+        }
+
+    def investment_screening(self, *, top_k: int = 15, optimal_pricing: Optional[bool] = None) -> dict:
+        """Run Stage-1 hybrid screening over native_demand.sqlite3 for the configured model."""
+        market = load_market()
+        goal = (self.cfg.get("settings", "goal_model", "") or "").strip()
+        fixed = (self.cfg.get("settings", "aircraft_model", "") or "").strip()
+        chosen = None
+        for name in (goal if not is_auto_goal(goal) else "", fixed, "A380-800"):
+            if not name:
+                continue
+            chosen = next((m for m in market if str(m.get("name", "")).casefold() == name.casefold()), None)
+            if chosen:
+                break
+        if chosen is None and market:
+            chosen = max(market, key=lambda m: int(m.get("capacity") or 0))
+        if chosen is None:
+            return {"status": "sem_catalogo_mercado", "top_k": [], "revalidation_batches": []}
+
+        stats = self.bot.stats()
+        mode = REALISM if (stats.mode or "").casefold().startswith("real") else EASY
+        fuel_price = float(stats.fuel_price or self.cfg.get_int("settings", "fuel_price_good", 650) or 650)
+        co2_price = float(stats.co2_price or self.cfg.get_int("settings", "co2_price_good", 125) or 125)
+        use_optimal = (
+            self.cfg.get_bool("options", "optimal_ticket_pricing", False)
+            if optimal_pricing is None else bool(optimal_pricing)
+        )
+        registry = RouteRegistry().snapshot()
+        occupied_codes: list[tuple[str, str]] = []
+        for entry in (registry.get("aircraft") or {}).values():
+            if isinstance(entry, dict) and entry.get("origin") and entry.get("destination"):
+                o_code = entry["origin"].get("code")
+                d_code = entry["destination"].get("code")
+                if o_code and d_code:
+                    occupied_codes.append((o_code, d_code))
+        hubs = HubRegistry().snapshot().get("hubs") or {}
+        owned_hub_ids = [hid for hid, info in hubs.items() if isinstance(info, dict) and info.get("owned")]
+        calibrator = FlightHistoryCalibrator()
+        co2_coeff = calibrator.calibrated_co2_coeff(chosen.get("name"))
+        return screen_native_demand(
+            model=chosen,
+            mode=mode,
+            fuel_price=fuel_price,
+            co2_price=co2_price,
+            load_factor=max(0.5, min(1.0, float(self.bot.load_factor()))),
+            owned_hub_ids=owned_hub_ids or None,
+            occupied_code_pairs=occupied_codes,
+            top_k=top_k,
+            optimal_pricing=use_optimal,
+            co2_kg_per_pax_km=co2_coeff,
+        )
+
+    def approve_investment_token(self, payload: dict) -> tuple[int, dict]:
+        """Validate a one-shot signed approval token, strictly enforcing the active release gate."""
+        token = payload.get("token")
+        if set(payload) != {"token"} or not isinstance(token, str) or not token.strip():
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Informe o token de aprovação."}
+        policy = InvestmentPolicy.from_config(self.cfg)
+        result = AssistedApprovalStore().consume_and_validate(
+            token.strip(), policy=policy, profile_id=paths.current().label,
+        )
+        status = HTTPStatus.OK if result.get("accepted") else HTTPStatus.CONFLICT
+        return status, {"ok": bool(result.get("accepted")), **result}
+
+    def fleet_replacement_analysis(self, *, hangar_slot_cost: int = 181_000_000) -> dict:
+        """Compare hangar expansion vs. replacing the lowest-margin aircraft in the fleet."""
+        market = load_market()
+        market_by_name = {str(m.get("name", "")).casefold(): m for m in market if isinstance(m, dict)}
+        goal = (self.cfg.get("settings", "goal_model", "") or "").strip()
+        target = market_by_name.get(goal.casefold()) or market_by_name.get("a380-800")
+        if target is None and market:
+            target = max(market, key=lambda m: int(m.get("price") or 0))
+        new_cost = int((target or {}).get("price") or 215_629_503)
+        screening = self.investment_screening(top_k=1)
+        top_profit = (
+            float(screening["top_k"][0]["profit_per_day"])
+            if screening.get("top_k") else 4_500_000.0
+        )
+        registry = RouteRegistry().snapshot().get("aircraft") or {}
+        fleet_rows = []
+        for aid, entry in registry.items():
+            if not isinstance(entry, dict):
+                continue
+            profit = entry.get("profit_per_day")
+            if type(profit) not in (int, float):
+                continue
+            model_name = str(entry.get("model") or "")
+            mkt = market_by_name.get(model_name.casefold())
+            fleet_rows.append({
+                "aircraft_id": aid,
+                "registration": entry.get("registration"),
+                "model": model_name,
+                "route": entry.get("route_key"),
+                "daily_profit_usd": float(profit),
+                "purchase_price_usd": int(mkt["price"]) if mkt and mkt.get("price") else None,
+            })
+        stats = self.bot.stats()
+        return evaluate_fleet_replacement(
+            fleet_entries=fleet_rows,
+            new_aircraft_cost_usd=new_cost,
+            new_aircraft_daily_profit_usd=top_profit,
+            hangar_slot_cost_usd=max(0, int(hangar_slot_cost)),
+            hangar_free_slots=int(stats.hangar_free or 0),
+        )
+
+    def investment_calibration(self) -> dict:
+        """Return A9 empirical fuel/CO2 calibration and staff advisory overview."""
+        stats = self.bot.stats()
+        return {
+            "profile_id": paths.current().label,
+            "calibration": FlightHistoryCalibrator().summary(),
+            "staff": analyze_staff(
+                fleet_size=stats.fleet_size,
+                daily_revenue_usd=stats.income_day,
+            ),
+        }
+
+    def fleet_cost_index(self) -> dict:
+        """Compute advisory Cost Index recommendations for top screened routes."""
+        screening = self.investment_screening(top_k=8)
+        market = load_market()
+        model_name = screening.get("model_name") or ""
+        model = next((m for m in market if str(m.get("name", "")).casefold() == model_name.casefold()), None)
+        if not model or not screening.get("top_k"):
+            return {"status": "sem_rotas_para_ci", "read_only": True, "recommendations": []}
+        stats = self.bot.stats()
+        mode = REALISM if (stats.mode or "").casefold().startswith("real") else EASY
+        fuel_price = float(stats.fuel_price or self.cfg.get_int("settings", "fuel_price_good", 650) or 650)
+        recs = []
+        for row in screening["top_k"]:
+            lay = row["layout_yjf"]
+            dem = row["daily_demand"]
+            far = row["fares_yjf"]
+            ci = recommend_cost_index(
+                distance_km=float(row["distance_km"]),
+                cruise_speed_kmh=float(model.get("speed") or 900),
+                fuel_lbs_per_km=float(model.get("fuel") or 18),
+                layout_yjf=(lay["y"], lay["j"], lay["f"]),
+                daily_demand_yjf=(dem["y"], dem["j"], dem["f"]),
+                fares_yjf=(far["y"], far["j"], far["f"]),
+                fuel_price_per_1000=fuel_price,
+                mode=mode,
+            )
+            recs.append({
+                "route": f"{row['origin_code']}-{row['destination_code']}",
+                "distance_km": row["distance_km"],
+                **ci,
+            })
+        return {"status": "ok", "read_only": True, "model": model_name, "recommendations": recs}
+
     def update_settings(self, payload: dict) -> tuple[bool, str]:
         known_fields = {k for k, _ in ALL_FIELDS}
         known_switches = {k for k, _ in ALL_SWITCHES}
@@ -911,6 +1110,13 @@ class WebDashboard:
                     except OSError:
                         return self._send(HTTPStatus.NOT_FOUND, b"assets/web/index.html not found", "text/plain")
                     return self._send(200, body, "text/html; charset=utf-8", extra)
+                if url.path in STATIC_ASSETS:
+                    asset_path, content_type = STATIC_ASSETS[url.path]
+                    try:
+                        body = asset_path.read_bytes()
+                    except OSError:
+                        return self._send(HTTPStatus.NOT_FOUND, b"Asset not found", "text/plain")
+                    return self._send(200, body, content_type)
                 if url.path == "/api/status":
                     return self._json(dashboard.status())
                 if url.path == "/api/log":
@@ -936,6 +1142,24 @@ class WebDashboard:
                 if url.path == "/api/investment/metrics":
                     status, report = dashboard.investment_metrics()
                     return self._json(report, status)
+                if url.path == "/api/investment/readiness":
+                    return self._json(dashboard.investment_readiness())
+                if url.path == "/api/investment/screening":
+                    params = parse_qs(url.query)
+                    raw_k = params.get("top_k", ["15"])[0]
+                    top_k = int(raw_k) if raw_k.isdecimal() and 1 <= int(raw_k) <= 100 else 15
+                    raw_opt = params.get("optimal_pricing", [None])[0]
+                    opt_flag = None if raw_opt is None else raw_opt in ("1", "true", "on")
+                    return self._json(dashboard.investment_screening(top_k=top_k, optimal_pricing=opt_flag))
+                if url.path == "/api/investment/calibration":
+                    return self._json(dashboard.investment_calibration())
+                if url.path == "/api/fleet/replacement-analysis":
+                    params = parse_qs(url.query)
+                    raw_cost = params.get("hangar_slot_cost", ["181000000"])[0]
+                    slot_cost = int(raw_cost) if raw_cost.isdecimal() and len(raw_cost) <= 12 else 181_000_000
+                    return self._json(dashboard.fleet_replacement_analysis(hangar_slot_cost=slot_cost))
+                if url.path == "/api/fleet/cost-index":
+                    return self._json(dashboard.fleet_cost_index())
                 if url.path == "/api/investment/audited-expansion":
                     return self._json(dashboard.audited_expansion())
                 if url.path == "/api/investment/audited-expansion/research":
@@ -981,7 +1205,8 @@ class WebDashboard:
                     "/api/admin/aircraft-order-preview", "/api/admin/route-observation",
                 )
                 protected_action = path in (
-                    "/api/investment/policy", "/api/investment/stop", "/api/research/demand/request",
+                    "/api/investment/policy", "/api/investment/stop", "/api/investment/approve",
+                    "/api/research/demand/request",
                 )
                 if (not self._allowed(require_token=admin_probe,
                                       allow_query_token=not (admin_probe or protected_action))
@@ -1024,6 +1249,9 @@ class WebDashboard:
                     if payload:
                         return self._json({"ok": False, "message": "Envie um objeto JSON vazio."}, 400)
                     ok, message = dashboard.stop_investment()
+                elif path == "/api/investment/approve":
+                    status, report = dashboard.approve_investment_token(payload)
+                    return self._json(report, status)
                 elif path == "/api/routes":
                     ok, message = dashboard.update_routes(payload)
                 elif path == "/api/control":

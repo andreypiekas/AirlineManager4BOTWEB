@@ -106,6 +106,7 @@ def snapshot(bot: "Bot", cfg: "AppConfig", state: dict, market: list[dict], rest
         "fuel": _tank(stats.fuel, stats.fuel_capacity, stats.fuel_price, stats.fuel_buy_at, records.get("fuel")),
         "co2": _tank(stats.co2, stats.co2_capacity, stats.co2_price, stats.co2_buy_at, records.get("co2")),
         "fleet": fleet_summary(stats, now=now),
+        "worker_activity": bot.worker_activity() if hasattr(bot, "worker_activity") else None,
         "goal": {
             "name": goal["name"],
             "price": goal["price"],

@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import subprocess
+import sys
 from configparser import ConfigParser
 from pathlib import Path
 
@@ -41,7 +42,8 @@ def test_nova_instalacao_eh_simulacao_e_privada(projeto: Path):
     assert cfg.getboolean("options", "dry_run")
     assert cfg.get("web", "enabled") == "on"
     assert not (projeto / "config/secrets.ini").exists()
-    assert (os.stat(projeto / "config/settings.ini").st_mode & 0o777) == 0o600
+    if os.name == "posix":
+        assert (os.stat(projeto / "config/settings.ini").st_mode & 0o777) == 0o600
 
 
 def test_reinstalacao_preserva_credenciais_e_preferencias(projeto: Path, monkeypatch):
@@ -98,7 +100,8 @@ def test_rede_local_gera_token_e_reinstalacao_nao_troca(projeto: Path, capsys):
     sec_file = projeto / "config/secrets.ini"
     token = ler_cfg(sec_file).get("web", "token")
     assert len(token) >= 32
-    assert (os.stat(sec_file).st_mode & 0o777) == 0o600
+    if os.name == "posix":
+        assert (os.stat(sec_file).st_mode & 0o777) == 0o600
     assert ler_cfg(projeto / "config/settings.ini").get("web", "host") == "0.0.0.0"
     modulo.configurar(projeto, "principal", True, False)
     assert ler_cfg(sec_file).get("web", "token") == token
@@ -120,6 +123,7 @@ def test_perfil_invalido_rejeitado(perfil: str):
         modulo.validar_perfil(perfil)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Requer bash POSIX (Linux/WSL)")
 def test_bash_sintaxe_e_ajuda_sem_efeitos_colaterais():
     script = ROOT / "instalar.sh"
     assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0

@@ -170,6 +170,41 @@ def read_route_fares(bot):
     return tuple(fares) if any(fares) else None
 
 
+_SET_FARES = r"""
+const [y, j, f] = arguments;
+const roots = document.querySelectorAll('#newRouteInfo');
+if (roots.length !== 1) return false;
+const root = roots[0];
+const values = [y, j, f];
+const ids = ['eSeat', 'bSeat', 'fSeat'];
+for (let i = 0; i < 3; i++) {
+    const fields = root.querySelectorAll('[id="' + ids[i] + '"]');
+    if (fields.length !== 1) return false;
+    const field = fields[0];
+    if (field.disabled) continue;
+    field.value = String(values[i]);
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+    field.dispatchEvent(new Event('change', {bubbles: true}));
+}
+return true;
+"""
+
+
+def apply_optimal_route_fares(bot, autoprices: tuple[int, int, int], mode) -> tuple[int, int, int] | None:
+    """Apply optimal fare multipliers on enabled route inputs and re-read to confirm."""
+    from ticket_pricing import optimal_fares
+
+    target = optimal_fares(autoprices, mode, enabled=True)
+    # Keep disabled (zero-price) classes at 0 so we never overwrite a disabled input.
+    desired = tuple(target[i] if autoprices[i] > 0 else 0 for i in range(3))
+    if desired == autoprices:
+        return autoprices
+    if not bot.js(_SET_FARES, desired[0], desired[1], desired[2]):
+        return None
+    confirmed = read_route_fares(bot)
+    return confirmed if confirmed == desired else None
+
+
 @dataclass(frozen=True)
 class Stopover:
     id: str

@@ -78,7 +78,8 @@ def estimate_route(candidate, *, seats: int, model: Optional[dict],
                    premium: bool, prices: Optional[tuple[int, int, int]] = None,
                    extra_stops: int = 0,
                    fixed_layout: Optional[tuple[int, int, int]] = None,
-                   co2_kg_per_pax_km: float = CO2_PER_PAX_KM) -> Optional[RouteEconomics]:
+                   co2_kg_per_pax_km: float = CO2_PER_PAX_KM,
+                   optimal_pricing: bool = False) -> Optional[RouteEconomics]:
     """Rank routes with demand-limited Y/J/F sales minus fuel and CO2 costs.
 
     Return None when model data is missing, allowing the original demand sorter
@@ -118,9 +119,14 @@ def estimate_route(candidate, *, seats: int, model: Optional[dict],
     else:
         layout = _suggest_layout(capacity, demand, legs, load, premium)
     sold = tuple(min(demand[i], layout[i] * load * legs) for i in range(3))
-    # The current game UI uses its own autoprice (not the higher optimal-price
-    # multipliers). Estimating higher prices before setting them would misrank.
-    fares = prices if prices is not None else tuple(mode.fare(i, distance) for i in range(3))
+    if prices is not None:
+        fares = prices
+    elif optimal_pricing:
+        from ticket_pricing import mode_fares
+
+        fares = mode_fares(mode, distance, optimal=True)
+    else:
+        fares = tuple(mode.fare(i, distance) for i in range(3))
     revenue = sum(sold[i] * fares[i] for i in range(3))
     fuel = legs * fuel_rate * ENGINE_FUEL * distance * price_fuel / 1000
     co2 = sum(sold[i] * CLASS_WEIGHTS[i] for i in range(3)) * co2_kg_per_pax_km * distance * price_co2 / 1000

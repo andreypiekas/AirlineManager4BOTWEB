@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Optional
 from selenium.webdriver.common.by import By
 
 from helpers import clean_response, fmt, to_int
+from maintenance_ledger import MaintenanceLedger
 from notify import esc
 from route_registry import RouteRegistry
 
@@ -198,6 +199,23 @@ def plan(bot: "Bot", aircraft: Aircraft, kind: str) -> bool:
         return False
     bot.spent(cost)
     bot.count("repairs" if kind == "repair" else "checks")
+    after_money = bot.read_money()
+    immediately_settled = (
+        type(before) is int and type(after_money) is int and type(cost) is int
+        and before - after_money >= cost
+    )
+    if type(cost) is int and cost > 0:
+        try:
+            MaintenanceLedger().record_scheduled(
+                aircraft_id=aircraft.id,
+                registration=aircraft.reg,
+                kind=kind,
+                cost_usd=cost,
+                settled=immediately_settled,
+                source="bot_maintenance_plan",
+            )
+        except OSError:
+            log.debug("Não foi possível atualizar o ledger local de manutenção.")
     log.info("Programado: %s. %s", detail, clean_response(response))
     bot.notify(f"🔧 <b>Programado: {esc(detail)}</b>.\n{esc(clean_response(response, 200))}".rstrip(), category="maintenance")
     return True

@@ -37,13 +37,15 @@ def salvar_privado(caminho: Path, cfg: ConfigParser) -> None:
     caminho.parent.mkdir(parents=True, exist_ok=True)
     fd, temporario = tempfile.mkstemp(prefix=".am4-", dir=caminho.parent)
     try:
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
             cfg.write(arquivo)
             arquivo.flush()
             os.fsync(arquivo.fileno())
         os.replace(temporario, caminho)
-        os.chmod(caminho, 0o600)
+        if os.name == "posix":
+            os.chmod(caminho, 0o600)
     finally:
         if os.path.exists(temporario):
             os.unlink(temporario)

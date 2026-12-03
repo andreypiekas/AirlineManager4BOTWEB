@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0b1014">
 <meta name="description" content="Central de operações do Airline Manager 4 Bot: telemetria, frota e comandos em tempo real.">
 <title>AM4 / Central de operações</title>
+<link rel="stylesheet" href="/assets/cockpit120.css">
 <style>
 :root {
   color-scheme: dark;
@@ -4979,6 +4980,12 @@ async function tick() {
 loadSettings();
 tick();
 setInterval(tick, 2000);
+(function () {
+  const mod = document.createElement("script");
+  mod.src = "/assets/cockpit120.js";
+  mod.defer = true;
+  document.body.appendChild(mod);
+})();
 </script>
 </body>
 </html>

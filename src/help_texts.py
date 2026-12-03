@@ -51,6 +51,7 @@ HELP: dict[str, str] = {
     "auto_seats": "Distribui assentos entre econômica, executiva e primeira classe conforme a demanda.",
     "seats_max_payback": "Prazo máximo para recuperar o custo de melhorias e perda de receita durante a parada.",
     "auto_mods": "Avalia melhorias de velocidade, consumo de combustível e emissões de CO₂.",
+    "optimal_ticket_pricing": "Ajusta as tarifas acima do Autoprice usando os multiplicadores ótimos do modo Fácil ou Realista (Y/J/F) ao criar rotas. Desligado por padrão.",
     "autobuy_aircraft": "Permite comprar aeronaves, desde que não haja outras estacionadas sem rota.",
     "save_for_goal": "Ative para usar Progressão automática ou Modelo específico da meta de compra. Se desativada, o bot usa o Modelo fixo sem meta, ou escolhe a opção mais rentável.",
     "goal_model": "Escolha Progressão automática para o bot selecionar aeronaves por rentabilidade, ou Modelo específico para economizar e comprar a aeronave escolhida do mercado. Requer a opção Economizar para uma aeronave desejada ativa.",
@@ -68,6 +69,7 @@ HELP: dict[str, str] = {
     "autobuy_co2": "Compra CO₂ conforme os critérios da aba Mercado.",
     "auto_marketing": "Inicia campanhas de reputação se o retorno justificar o custo.",
     "marketing_eco": "Mantém campanha ecológica enquanto for vantajosa e houver CO₂.",
+    "marketing_sync_waves": "Aguarda ondas de decolagem próximas (múltiplas aeronaves pousando ou prontas) antes de iniciar campanhas de reputação. Desligado por padrão.",
     "auto_checklist": "Monitora tarefas e coleta recompensas disponíveis no jogo.",
     "marketing_campaign": "Nível da campanha de reputação entre 1 e 4.",
     "marketing_hours": "Duração das campanhas: 4, 8, 12, 16, 20 ou 24 horas.",
@@ -183,6 +185,7 @@ HELP_EN = {
     "auto_mods": "When an aircraft is at the base, it works out what each upgrade of the game workshop would earn: "
                  "speed +10 % (more flights a day), fuel -10 % and CO2 -10 %. It only installs those that pay back within "
                  "“pay back in”. They are permanent and each keeps the aircraft about 13 minutes in the workshop.",
+    "optimal_ticket_pricing": "Applies optimal AM4 fare multipliers above Autoprice (Y/J/F) for Easy or Realism mode when creating routes. Off by default.",
     # ---- aircraft and goal
     "autobuy_aircraft": "Lets the bot buy aircraft. It never buys while aircraft are parked without a route.",
     "save_for_goal": "Savings mode: puts money aside for the goal aircraft and buys it as soon as it can, without "
@@ -208,6 +211,7 @@ HELP_EN = {
                       "price, and never goes below the cash reserve.",
     "marketing_eco": "Keeps the eco-friendly campaign running (12 h, +10 % reputation, cheap) as long as it pays. It "
                      "only works while you hold CO2 quotas.",
+    "marketing_sync_waves": "Delays launching reputation campaigns until an upcoming departure wave is imminent to maximize return per campaign hour. Off by default.",
     "auto_checklist": "Reads the game checklist (bottom left), reports finished tasks and collects rewards when the game "
                       "offers a button.",
     "marketing_campaign": "Which reputation campaign it launches: 1 (+5-10 %, the cheapest) to 4 (+25-35 %). Number 4 "

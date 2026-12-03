@@ -70,6 +70,28 @@ def campaign_return(revenue_day: float, reputation: float, points: int, hours: f
     return revenue_day * hours / 24 * (min(100.0, base + points) - base) / base
 
 
+def departure_wave_ready(
+    *,
+    fleet_size: Optional[int],
+    inflight: Optional[int],
+    pending: Optional[int] = 0,
+    next_event: Optional[tuple[int, str]] = None,
+    min_ready_share: float = 0.05,
+    imminent_seconds: int = 1800,
+) -> tuple[bool, str]:
+    """Return (ready, reason) judging if a departure wave is ready or imminent."""
+    if not fleet_size or fleet_size <= 0 or inflight is None:
+        return True, "frota_nao_observada"
+    ready_count = max(0, int(fleet_size) - int(inflight) - max(0, int(pending or 0)))
+    threshold = max(1, int(round(fleet_size * max(0.01, min(0.5, min_ready_share)))))
+    if ready_count >= threshold:
+        return True, f"{ready_count} aeronaves prontas (mínimo {threshold})"
+    if (next_event is not None and len(next_event) == 2
+            and isinstance(next_event[0], (int, float)) and 0 <= next_event[0] <= imminent_seconds):
+        return True, f"evento próximo em {int(next_event[0])}s ({next_event[1]})"
+    return False, f"apenas {ready_count}/{threshold} aeronaves prontas para onda de decolagem"
+
+
 def run_marketing(bot: "Bot") -> None:
     """Read the reputation and start the enabled campaigns that are not running and pay (cash reserve permitting)."""
     if time.time() < bot.marketing_next_check:
@@ -130,6 +152,17 @@ def start_campaign(bot: "Bot", kind: int, reputation: Optional[int] = None) -> s
     if not buttons:
         return "running"
     if kind == REPUTATION:
+        if cfg.get_bool("options", "marketing_sync_waves", False):
+            stats = bot.stats()
+            ready, wave_reason = departure_wave_ready(
+                fleet_size=stats.fleet_size,
+                inflight=stats.inflight,
+                pending=stats.pending,
+                next_event=getattr(bot, "_next_event", None),
+            )
+            if not ready:
+                log.info("Aguardando onda de decolagem para iniciar campanha de reputação (%s).", wave_reason)
+                return "later"
         level = max(1, min(4, cfg.get_int("settings", "marketing_campaign", 4)))
         value, hours = duration_value(cfg.get_int("settings", "marketing_hours", 8))
         bot.js("$('#dSelector').val(arguments[0]).trigger('change');", str(value))

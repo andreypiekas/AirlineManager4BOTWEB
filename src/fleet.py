@@ -48,8 +48,8 @@ from reroute import (aircraft_details_missing, confirm_direct_route, confirm_sto
                      landed_departure, read_direct_form, recover_pending, replace_route)
 from reroute_preflight import check_existing_route
 from route_creation import has_pending_creation, stage_creation, finish_creation, recover_pending_creation
-from route_stopover import (ROUTE_EVENT_WARNING_JS, Stopover, find_stopover, parked_specs, read_form,
-                            read_route_fares, research_details)
+from route_stopover import (ROUTE_EVENT_WARNING_JS, Stopover, apply_optimal_route_fares, find_stopover,
+                            parked_specs, read_form, read_route_fares, research_details)
 
 if TYPE_CHECKING:
     from bot import Bot
@@ -1682,6 +1682,14 @@ def create_route(bot: "Bot", aircraft: ParkedAircraft, candidate: RouteCandidate
         log.warning("O preço automático não preencheu as passagens de %s; a rota não será criada.", candidate.name)
         bot.js("$('#newRouteInfo').hide();")
         return "none" if stop else "stop"
+    get_bool = getattr(getattr(bot, "config", None), "get_bool", None)
+    if callable(get_bool) and get_bool("options", "optimal_ticket_pricing", False):
+        lifted = apply_optimal_route_fares(bot, prices, getattr(bot, "mode", None))
+        if lifted is not None:
+            prices = lifted
+        else:
+            log.info("%s: mantendo tarifas do Autoprice em %s (ajuste ótimo não confirmado).",
+                     aircraft.reg, candidate.name)
     economics = stopover_economics if stop else route_economics
     if stop or economics:
         if not stop:

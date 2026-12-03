@@ -36,6 +36,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
 from aircraft_order_preview import AircraftPreviewRequest, probe_aircraft_order
+from browser_health import driver_pid, evaluate_browser_health, read_process_rss_mb
 from checklist import check_checklist
 from config import AppConfig
 from driver import chrome_session_path, create_driver
@@ -168,6 +169,10 @@ class Bot:
         self._probe_request: Optional[Future] = None
         self._probe_target: str | AircraftPreviewRequest | RouteObservationRequest | None = None
         self._probe_ready = False
+        self._current_step: Optional[str] = None
+        self._step_started_at: Optional[float] = None
+        self._browser_started_at: Optional[float] = None
+        self._consecutive_soft_errors = 0
         self._thread: Optional[threading.Thread] = None
         self.history = PriceHistory()
         self._dry_windows: dict[str, int] = {}
@@ -329,6 +334,33 @@ class Bot:
             outcome = ("unavailable", None)
         finally:
             request.set_result(outcome)
+
+    def worker_activity(self) -> dict:
+        """Read-only telemetry of the active cycle step and diagnostic slot availability."""
+        step = getattr(self, "_current_step", None)
+        started = getattr(self, "_step_started_at", None)
+        now = time.time()
+        elapsed = round(max(0.0, now - started), 1) if isinstance(started, (int, float)) else None
+        probe_ready = bool(getattr(self, "_probe_ready", False))
+        probe_pending = getattr(self, "_probe_request", None) is not None
+        browser_started = getattr(self, "_browser_started_at", None)
+        uptime = int(max(0.0, now - browser_started)) if isinstance(browser_started, (int, float)) else None
+        soft_errors = int(getattr(self, "_consecutive_soft_errors", 0))
+        rss_mb = read_process_rss_mb(driver_pid(getattr(self, "driver", None)))
+        health = evaluate_browser_health(
+            uptime_seconds=uptime,
+            consecutive_soft_errors=soft_errors,
+            rss_mb=rss_mb,
+        )
+        return {
+            "current_step": step,
+            "step_elapsed_seconds": elapsed,
+            "probe_ready": probe_ready,
+            "probe_pending": probe_pending,
+            "consecutive_soft_errors": soft_errors,
+            "browser_uptime_seconds": uptime,
+            "browser_health": health,
+        }
 
     def is_alive(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
@@ -670,6 +702,8 @@ class Bot:
                 keep_session=keep_session,
                 headless=not self._wait_for_login and self.config.get_bool("options", "headless"),
             )
+            self._browser_started_at = time.time()
+            self._consecutive_soft_errors = 0
             self.state = BotState.LOGGING_IN
             if self._observation_only:
                 if self._wait_for_login and not self._wait_for_observation_login():
@@ -684,6 +718,22 @@ class Bot:
                     break
                 if not self._observation_only:
                     self._guard(lambda: prepare_requested_scan(self), "preparar pesquisa de demanda")
+                health = self.worker_activity().get("browser_health") or {}
+                if health.get("recycle_recommended") and not self._observation_only and not self._stop.is_set():
+                    log.warning(
+                        "Watchdog do Chromium solicitou reciclagem preventiva entre ciclos (%s).",
+                        ", ".join(health.get("reasons") or ()),
+                    )
+                    self._quit_driver()
+                    self.driver = create_driver(
+                        url=url,
+                        keep_session=keep_session,
+                        headless=self.config.get_bool("options", "headless"),
+                    )
+                    self._browser_started_at = time.time()
+                    self._consecutive_soft_errors = 0
+                    if not self._login():
+                        raise RuntimeError("Falha ao reautenticar após reciclagem preventiva do navegador.")
                 self._sleep_until_next_cycle()
         except Exception as exc:  # noqa: BLE001 - every failure must reach the GUI log
             if self._stop.is_set():
@@ -890,20 +940,28 @@ class Bot:
         Only a dead browser (closed window, lost session) ends the run: _run() then closes Chrome and the
         automatic restart opens it again.
         """
+        self._current_step = what
+        self._step_started_at = time.time()
         try:
             action()
+            self._consecutive_soft_errors = 0
         except _SOFT_ERRORS as exc:
+            self._consecutive_soft_errors = int(getattr(self, "_consecutive_soft_errors", 0)) + 1
             log.warning("Problema ao %s: %s. Será retomado no próximo ciclo.", what, exc.__class__.__name__)
             log.debug("Detalhes:", exc_info=True)
             self.close_popup(quiet=True)
         except Exception as exc:  # noqa: BLE001 - an optional step (marketing, checklist ...) must not stop departures
             if self._stop.is_set() or not self._browser_alive():
                 raise
+            self._consecutive_soft_errors = int(getattr(self, "_consecutive_soft_errors", 0)) + 1
             detail = (str(exc).splitlines() or [""])[0][:160]
             log.error("Erro inesperado ao %s: %s%s. Continuando as demais etapas do ciclo.", what, exc.__class__.__name__,
                       f" ({detail})" if detail else "")
             log.debug("Traceback:", exc_info=True)
             self.close_popup(quiet=True)
+        finally:
+            self._current_step = None
+            self._step_started_at = None
 
     def _browser_alive(self) -> bool:
         try:
@@ -999,7 +1057,7 @@ class Bot:
                                 minimum_idle = AIRCRAFT_PREVIEW_MIN_IDLE_SECONDS
                             elif isinstance(queued_target, RouteObservationRequest):
                                 minimum_idle = ROUTE_OBSERVATION_MIN_IDLE_SECONDS
-                            if min(deadline, next_cash_check) - time.monotonic() < minimum_idle:
+                            if deadline - time.monotonic() < minimum_idle:
                                 queued.set_result(("busy", None))
                             else:
                                 self._probe_ready = False
@@ -1008,13 +1066,21 @@ class Bot:
                 if request is not None or demand_reserved:
                     try:
                         if request is not None:
+                            self._current_step = "consulta administrativa autenticada"
+                            self._step_started_at = time.time()
                             self._execute_game_source_probe(request, target)
+                            # Defer cooperative cash sync cleanly instead of rejecting probes with HTTP 409.
+                            if not self._observation_only and time.monotonic() >= next_cash_check:
+                                interval = max(30, min(600, self.config.get_int("settings", "cash_sync_seconds", 60)))
+                                next_cash_check = time.monotonic() + interval
                         elif work == "catalog":
                             self._guard(lambda: prepare_requested_scan(self), "preparar pesquisa de demanda")
                             next_demand_poll = time.monotonic() + 5
                         else:
                             self._guard(lambda: run_demand_slice(self, demand_store), "coletar lote de demanda")
                     finally:
+                        self._current_step = None
+                        self._step_started_at = None
                         with self._probe_condition:
                             self._probe_ready = True
                     continue
