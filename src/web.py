@@ -1070,6 +1070,7 @@ class WebDashboard:
     def investment_orders(self) -> dict:
         """Read-only view of recent G3/investment journal orders, post-delivery plans and model/engine choices."""
         from airport_catalog import game_code
+        from autonomous_aircraft_order import is_autonomous_g4_enabled, load_autonomous_status
         from engine_catalog import EngineCatalogRegistry
         from investment_journal import InvestmentJournal
         from post_delivery_routing import PostDeliveryRoutingStore
@@ -1171,6 +1172,10 @@ class WebDashboard:
                 "acquired_count": int(period_usage.get("acquisition_count") or 0),
                 "spent_usd": int(period_usage.get("estimated_exposure") or 0),
                 "awaiting_delivery_count": len(awaiting),
+            },
+            "autonomous_g4": {
+                "enabled": is_autonomous_g4_enabled(self.cfg),
+                "last_status": load_autonomous_status(),
             },
             "orders": orders,
             "awaiting_delivery": awaiting,

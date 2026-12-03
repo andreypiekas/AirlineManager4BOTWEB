@@ -99,12 +99,19 @@ class AssistedAircraftOrder:
         return self.bot._observation_company_id
 
     def run(self, plan: Mapping, *, company_id: str, delivery_hub_id: str,
-            approval_key: str, reserve: int) -> dict:
+            approval_key: str, reserve: int, allow_autonomous: bool = False) -> dict:
         policy = self.policy
         bot = self.bot
-        if (not policy.enabled or not policy.valid or policy.mode != "approval"
+        mode_ok = (
+            (policy.mode == "autonomous" and policy.auto_buy_aircraft)
+            if allow_autonomous
+            else (policy.mode == "approval")
+        )
+        if (not policy.enabled or not policy.valid or not mode_ok
                 or policy.legacy_autobuy_aircraft or bot.dry_run or bot._observation_only or bot.stopping):
-            return {"state": "BLOCKED", "reasons": ["modo_assistido_indisponivel"]}
+            return {"state": "BLOCKED", "reasons": [
+                "modo_autonomo_indisponivel" if allow_autonomous else "modo_assistido_indisponivel"
+            ]}
         if not callable(self.read_readiness) or not callable(self.read_receipt):
             return {"state": "BLOCKED", "reasons": ["leitores_do_jogo_indisponiveis"]}
 
@@ -443,8 +450,10 @@ def _live_hangar_free(bot) -> int | None:
     return None
 
 
-def execute_assisted_g3_on_worker(bot, order_request: AssistedOrderRequest) -> dict:
-    """Execute one explicitly approved G3 purchase on the Selenium-owning worker thread."""
+def execute_assisted_g3_on_worker(
+    bot, order_request: AssistedOrderRequest, *, allow_autonomous: bool = False,
+) -> dict:
+    """Execute one explicitly approved G3 (or G4 autonomous) purchase on the worker thread."""
     profile_id = paths.current().label
     policy = InvestmentPolicy.from_config(bot.config)
     journal = InvestmentJournal(profile_id=profile_id)
@@ -506,6 +515,7 @@ def execute_assisted_g3_on_worker(bot, order_request: AssistedOrderRequest) -> d
         delivery_hub_id=order_request.delivery_hub_id,
         approval_key=order_request.approval_key,
         reserve=order_request.reserve,
+        allow_autonomous=allow_autonomous,
     )
     # Register post-delivery routing handoff as soon as an order is submitted or confirmed.
     if (result.get("state") in ("CONFIRMED", "SUBMITTED")

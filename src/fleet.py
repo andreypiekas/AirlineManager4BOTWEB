@@ -1539,7 +1539,47 @@ def create_routes(bot: "Bot", max_routes: int) -> int:
             fuel_price=fuel_price, co2_price=co2_price, premium=premium,
         )
         outcome = "none"
-        if origin and known and limit < configured_limit and not bot.stopping:
+        # Honor any G3/G4 post-delivery planned route for this delivered aircraft before generic search.
+        from post_delivery_routing import PostDeliveryRoutingStore
+        from airport_catalog import game_code as _catalog_code
+
+        post_store = PostDeliveryRoutingStore()
+        planned_handoff = post_store.lookup_for_aircraft(
+            aircraft_id=aircraft.id, registration=aircraft.reg, hub_id=str(hub_id),
+        )
+        if (planned_handoff and str(planned_handoff.get("hub_id") or "") == str(hub_id)
+                and planned_handoff.get("destination_id") and not bot.stopping):
+            p_dest = str(planned_handoff["destination_id"])
+            p_code = _catalog_code(p_dest) or p_dest
+            details = bot.ajax(f"route_research_route.php?dep={hub_id}&arr={p_dest}", "rDetails")
+            capable = details.find_elements(By.XPATH, f".//*[@id='capAc']/option[starts-with(@value, '{aircraft.id};')]")
+            on_route = game_whole_number(bot.js(_ON_ROUTE_JS))
+            if capable and (allow_duplicates or on_route == 0):
+                live_det = research_details(bot, str(hub_id), p_dest) or {}
+                dem = live_det.get("daily_demand") if isinstance(live_det.get("daily_demand"), dict) else {}
+                candidate = RouteCandidate(
+                    arr_id=p_dest,
+                    name=p_code,
+                    distance=float(live_det.get("distance_km") or 0),
+                    y=int(dem.get("y") or 0),
+                    j=int(dem.get("j") or 0),
+                    f=int(dem.get("f") or 0),
+                    runway=int(live_det.get("runway_ft") or 0),
+                    code=p_code,
+                    event_demand_boosted=bool(live_det.get("demand_event_warning")),
+                )
+                log.info("%s: aplicando rota planejada pós-entrega %s → %s.", aircraft.reg, _catalog_code(str(hub_id)) or hub_id, p_code)
+                outcome = create_route(
+                    bot, aircraft, candidate, origin_id=hub_id,
+                    profit_per_day=None,
+                    allow_duplicates=allow_duplicates,
+                    route_economics=economics,
+                )
+                if outcome in ("created", "dry") and planned_handoff.get("intent_key"):
+                    post_store.mark_state(str(planned_handoff["intent_key"]), "routed")
+            else:
+                log.info("%s: rota pós-entrega %s indisponível no momento; buscando alternativa.", aircraft.reg, p_code)
+        if outcome == "none" and origin and known and limit < configured_limit and not bot.stopping:
             runway = max(min_runway, to_int(origin["runway"]) or 0) if bot.mode.key == "realism" else min_runway
             outcome, candidate = _try_stopover(
                 bot, aircraft, origin, limit, configured_limit, runway, economics, available, allow_duplicates,

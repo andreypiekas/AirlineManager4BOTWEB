@@ -1,5 +1,15 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Executor Autônomo de Compra de Aeronaves (Gate G4) e roteamento pós-entrega automático
+
+- **Novo coordenador Gate G4 (`src/autonomous_aircraft_order.py`) + extensão controlada em `src/assisted_aircraft_order.py` (`allow_autonomous=True`):**
+  - Pipeline de 8 estágios com falha fechada: (1) opt-in explícito (`planning_enabled=on`, `mode=autonomous`, `auto_buy_aircraft=on`, `autobuy_aircraft=off`); (2) diário idempotente (`InvestmentJournal`) sem intenções pendentes e dentro dos limites de 24h (`max_acquisitions_per_day`, `max_daily_spend`); (3) hangar ao vivo (`>= 1` vaga) e caixa livre conservador (`saldo - cash_reserve - MaintenanceLedger`); (4) resolução exata de modelo (`goal_model`/`aircraft_model`) e motor (`engine_preference` via `EngineCatalogRegistry`); (5) triagem SQLite em 2 estágios excluindo rotas ocupadas e eventos; (6) revalidação ao vivo no jogo (`observe_routes`) exigindo 0 aviões na rota e sem evento de demanda; (7) mapeamento único do hub de entrega (`read_order_hub_options`) + cotação real em 2 passagens (`probe_aircraft_order`, incluindo ajuste de cabine Y/J/F) dentro de `max_single_investment`, `max_cycle_spend`, `max_daily_spend` e `max_payback_days`; (8) modo `dry_run` (simulação sem gasto) ou execução real idempotente via `execute_assisted_g3_on_worker(..., allow_autonomous=True)` com conferência de extrato, registro pós-entrega e alerta no Telegram.
+- **Roteamento pós-entrega automático (`src/fleet.py`):** `create_routes()` agora consulta `PostDeliveryRoutingStore` ao encontrar uma aeronave entregue em `Parked` e prioriza abrir exatamente a rota planejada no G3/G4 (marcando o plano como `routed`), com fallback seguro caso indisponível.
+- **Integração no ciclo, API e UI (`src/bot.py`, `src/web.py`, `assets/web/js/cockpit120.js`, `?v=20261203h`):**
+  - `Bot._cycle()` aciona `evaluate_and_execute_autonomous_aircraft(self)` somente quando `is_autonomous_g4_enabled(self.config)` é verdadeiro (custo zero quando desligado).
+  - `GET /api/investment/orders` expõe `autonomous_g4` (`enabled` e `last_status`), exibido no card **Política de Compra** como `Auto: ON (G4)` / `Auto: OFF` e o motivo legível da última avaliação.
+- **Validação:** nova suíte `tests/test_autonomous_aircraft_order.py`, testes de política/UI/G3 (`82 passed`), `node --check`, `ruff check`, `compileall` e E2E em Chrome headless real aprovados. Compras autônomas permanecem desligadas por padrão (`auto_buy_aircraft=off`) até ativação explícita pelo operador.
+
 ## 2026-12-03 — Contador de aquisições 24h (`X / Máx`) e gasto 24h no card Política de Compra
 
 - **`src/web.py` (`GET /api/investment/orders`):** passou a consultar `InvestmentJournal.read_existing(since=time.time() - 86400)` e retornar o bloco `usage_24h` (`acquired_count`, `spent_usd`, `awaiting_delivery_count`).

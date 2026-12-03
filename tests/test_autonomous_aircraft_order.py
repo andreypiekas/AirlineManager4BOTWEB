@@ -1,0 +1,305 @@
+"""Tests for the Gate G4 autonomous aircraft purchase coordinator."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import autonomous_aircraft_order as g4
+import paths
+from assisted_aircraft_order import AssistedAircraftOrder, aircraft_approval_key
+from config import AppConfig
+from gamemode import EASY
+from investment_journal import InvestmentJournal
+from investment_policy import InvestmentPolicy
+from maintenance_ledger import MaintenanceLedger
+
+
+@pytest.fixture
+def isolated_g4(tmp_path, monkeypatch):
+    real_defaults = Path(__file__).resolve().parents[1] / "config" / "defaults.ini"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "config" / "defaults.ini").write_text(real_defaults.read_text(encoding="utf-8"), encoding="utf-8")
+    profile = paths.activate("g4test")
+    profile.data.mkdir(parents=True, exist_ok=True)
+    profile.root.mkdir(parents=True, exist_ok=True)
+    try:
+        yield profile
+    finally:
+        paths.activate("")
+
+
+def _seed_g4_data(profile):
+    from engine_catalog import EngineCatalogRegistry
+    from engine_selection import EngineCatalog, EngineVariant
+    from hub_registry import HubRegistry
+
+    now = time.time()
+    # market.json with A380-800 (#2)
+    (profile.data / "market.json").write_text(json.dumps({
+        "models": [{
+            "id": "2", "name": "A380-800", "price": 215_629_503,
+            "capacity": 600, "range": 14500, "runway": 9680,
+            "speed": 945, "fuel": 21.5,
+        }]
+    }), encoding="utf-8")
+    # Real EngineCatalogRegistry schema
+    EngineCatalogRegistry().record(
+        "2",
+        "A380-800",
+        EngineCatalog(
+            selector_type="select",
+            selector_id="engSelection",
+            selector_name="engSelection",
+            dom_id="engSelection",
+            selected_engine_id="6",
+            variants=(
+                EngineVariant(engine_id="6", label="GP7270", available=True, selected=True, speed=940, fuel=22.0),
+                EngineVariant(engine_id="7", label="RR Trent 972", available=True, selected=False, speed=950, fuel=21.2),
+            ),
+        ),
+        observed_model_id="2",
+        observed_at=now,
+    )
+    # Real HubRegistry schema
+    HubRegistry().record_options([{"id": "2499", "label": "Dubai (DXB)"}])
+    # native_demand.sqlite3 with DXB (2499) -> KMG (3939)
+    with sqlite3.connect(profile.data / "native_demand.sqlite3") as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS demand (
+                origin_id TEXT NOT NULL, destination_id TEXT NOT NULL,
+                y INTEGER NOT NULL, j INTEGER NOT NULL, f INTEGER NOT NULL,
+                distance_km REAL, runway_ft INTEGER,
+                event_demand_boosted INTEGER, observed_at REAL NOT NULL,
+                PRIMARY KEY (origin_id, destination_id)
+            )
+        """)
+        db.execute(
+            "INSERT OR REPLACE INTO demand VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2499", "3939", 926, 596, 463, 4760.0, 14764, 0, now),
+        )
+
+
+def _make_bot(cfg: AppConfig, *, cash: int = 280_000_000, hangar_free: int = 2, dry_run: bool = False):
+    notifications: list[tuple[str, str | None]] = []
+
+    class _FakeBot:
+        _observation_only = False
+        stopping = False
+        mode = EASY
+
+        def __init__(self):
+            self.config = cfg
+            self.dry_run = dry_run
+            self._observation_company_id = "999888"
+
+        def stats(self):
+            return SimpleNamespace(hangar_free=hangar_free)
+
+        def read_money(self):
+            return cash
+
+        def fuel_cost_basis(self):
+            return 800
+
+        def co2_cost_basis(self):
+            return 180
+
+        def load_factor(self):
+            return 0.85
+
+        def notify(self, text, silent=False, *, category=None):
+            notifications.append((text, category))
+            return True
+
+    return _FakeBot(), notifications
+
+
+def _enable_g4(cfg: AppConfig):
+    cfg.set("investment", "planning_enabled", "on")
+    cfg.set("investment", "mode", "autonomous")
+    cfg.set("investment", "auto_buy_aircraft", "on")
+    cfg.set("investment", "max_single_investment", "230000000")
+    cfg.set("investment", "max_daily_spend", "230000000")
+    cfg.set("investment", "max_cycle_spend", "230000000")
+    cfg.set("investment", "max_acquisitions_per_day", "1")
+    cfg.set("options", "autobuy_aircraft", "off")
+    cfg.set("settings", "goal_model", "A380-800")
+    cfg.set("settings", "engine_preference", "name:Trent 972")
+    cfg.set("settings", "cash_reserve", "100000")
+
+
+def test_g4_disabled_by_default_and_blocks_legacy_conflict(isolated_g4):
+    cfg = AppConfig()
+    assert g4.is_autonomous_g4_enabled(cfg) is False
+    bot, _ = _make_bot(cfg)
+    res = g4.evaluate_and_execute_autonomous_aircraft(bot)
+    assert res["state"] == "idle"
+    assert res["reason"] == "compra_autonoma_desligada"
+
+    _enable_g4(cfg)
+    cfg.set("options", "autobuy_aircraft", "on")
+    assert g4.is_autonomous_g4_enabled(cfg) is False
+    res2 = g4.evaluate_and_execute_autonomous_aircraft(bot)
+    assert res2["state"] == "blocked"
+    assert res2["reason"] == "compra_legada_ativa_conflito"
+
+
+def test_g4_blocks_on_unresolved_order_hangar_full_and_low_cash(isolated_g4):
+    _seed_g4_data(isolated_g4)
+    cfg = AppConfig()
+    _enable_g4(cfg)
+    assert g4.is_autonomous_g4_enabled(cfg) is True
+
+    # 1. Hangar full -> blocked
+    bot_full, _ = _make_bot(cfg, cash=300_000_000, hangar_free=0)
+    r_hangar = g4.evaluate_and_execute_autonomous_aircraft(bot_full, min_interval_seconds=0)
+    assert r_hangar["state"] == "blocked" and r_hangar["reason"] == "hangar_sem_vaga_confirmada"
+
+    # 2. Cash minus maintenance commitments below aircraft price -> blocked
+    assert MaintenanceLedger().record_scheduled(
+        aircraft_id="50", registration="PP-050", kind="check", cost_usd=30_000_000,
+    ) is not None
+    bot_low, _ = _make_bot(cfg, cash=240_000_000, hangar_free=2)
+    r_cash = g4.evaluate_and_execute_autonomous_aircraft(bot_low, min_interval_seconds=0)
+    assert r_cash["state"] == "blocked" and r_cash["reason"] == "caixa_livre_insuficiente"
+
+    # 3. Prior unresolved order in InvestmentJournal -> strictly blocked
+    journal = InvestmentJournal(profile_id=isolated_g4.label)
+    rec, _ = journal.register({
+        "kind": "aircraft", "profile_id": isolated_g4.label,
+        "plan_id": "prior_order_1", "snapshot_id": "sha256:" + ("a" * 64),
+        "model_id": "2", "engine_id": "7", "hub_id": "2499", "origin_id": "2499",
+        "destination_id": "3939", "configuration_yjf": {"y": 159, "j": 102, "f": 79},
+        "checkout_cost": 216_929_503, "estimated_cost": 216_929_503,
+        "capital_costs": {
+            "aircraft_cost": 216_929_503, "engine_delta_cost": 0, "hub_cost": 0,
+            "route_fee": 0, "hangar_cost": 0, "other_fees": 0, "total_investment": 216_929_503,
+        },
+    })
+    journal.transition(rec["intent_key"], "PROPOSED", "APPROVED")
+    bot_rich, _ = _make_bot(cfg, cash=500_000_000, hangar_free=2)
+    r_pending = g4.evaluate_and_execute_autonomous_aircraft(bot_rich, min_interval_seconds=0)
+    assert r_pending["state"] == "blocked" and r_pending["reason"] == "intencao_anterior_pendente"
+
+
+def test_g4_resolve_helpers_and_event_rejection(isolated_g4, monkeypatch):
+    _seed_g4_data(isolated_g4)
+    cfg = AppConfig()
+    _enable_g4(cfg)
+
+    eid, label = g4.resolve_target_engine(cfg, "2")
+    assert eid == "7" and "Trent 972" in label
+    assert g4.match_delivery_hub_id("2499", [{"id": "24154254", "label": "Dubai (DXB)"}]) == "24154254"
+    assert g4.match_delivery_hub_id("2499", [{"id": "1", "label": "London (LHR)"}]) is None
+
+    # Live observation has demand_event_warning=True -> MUST be rejected!
+    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=30: {
+        "routes": [{
+            "origin_id": "2499", "destination_id": "3939", "status": "observed",
+            "detail": {
+                "observed_aircraft_on_route": 0,
+                "demand_event_warning": True,
+                "daily_demand": {"y": 926, "j": 596, "f": 463},
+                "distance_km": 4760, "runway_ft": 14764,
+            },
+        }]
+    })
+    bot, _ = _make_bot(cfg, cash=300_000_000, hangar_free=2)
+    res = g4.evaluate_and_execute_autonomous_aircraft(bot, min_interval_seconds=0)
+    assert res["state"] == "blocked"
+    assert res["reason"] == "nenhuma_rota_passou_revalidacao_ao_vivo"
+
+
+def test_g4_dry_run_and_full_autonomous_execution(isolated_g4, monkeypatch):
+    _seed_g4_data(isolated_g4)
+    cfg = AppConfig()
+    _enable_g4(cfg)
+
+    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=30: {
+        "routes": [{
+            "origin_id": "2499", "destination_id": "3939", "status": "observed",
+            "detail": {
+                "observed_aircraft_on_route": 0,
+                "demand_event_warning": False,
+                "daily_demand": {"y": 926, "j": 596, "f": 463},
+                "distance_km": 4760, "runway_ft": 14764,
+            },
+        }]
+    })
+    monkeypatch.setattr(g4, "read_order_hub_options", lambda bot, model_id="2": {
+        "company_id": "999888",
+        "options": [{"id": "24154254", "label": "Dubai (DXB)"}],
+    })
+    def _fake_probe(bot, req):
+        if req.expected_checkout_cost != 216_929_503:
+            return {
+                "status": "mismatch",
+                "displayed_cost_usd": 216_929_503,
+                "expected_checkout_cost": req.expected_checkout_cost,
+            }
+        return {
+            "status": "matched",
+            "company_id": "999888",
+            "order_control_available": True,
+            "displayed_cost_usd": 216_929_503,
+        }
+
+    monkeypatch.setattr(g4, "probe_aircraft_order", _fake_probe)
+
+    # 1. Dry-run: never submits, persists dry_run status and sends simulation alert
+    executed_calls = []
+    monkeypatch.setattr(
+        g4, "execute_assisted_g3_on_worker",
+        lambda bot, req, allow_autonomous=False: executed_calls.append((req, allow_autonomous)) or {
+            "state": "CONFIRMED", "intent_key": "abc123", "isolated_checkout_debit": True,
+            "post_delivery_registered": True, "telegram_notified": True,
+        },
+    )
+    bot_dry, dry_notes = _make_bot(cfg, cash=280_000_000, hangar_free=2, dry_run=True)
+    res_dry = g4.evaluate_and_execute_autonomous_aircraft(bot_dry, min_interval_seconds=0)
+    assert res_dry["state"] == "dry_run"
+    assert res_dry["checkout_cost"] == 216_929_503
+    assert executed_calls == []
+    assert any(cat == "simulation" for _, cat in dry_notes)
+
+    # 2. Checkout exceeds max_single_investment -> blocked before execution
+    cfg.set("investment", "max_single_investment", "200000000")
+    bot_real, _ = _make_bot(cfg, cash=280_000_000, hangar_free=2, dry_run=False)
+    res_cap = g4.evaluate_and_execute_autonomous_aircraft(bot_real, min_interval_seconds=0)
+    assert res_cap["state"] == "blocked" and res_cap["reason"] == "preco_base_acima_do_teto"
+    assert executed_calls == []
+
+    # 3. Real G4 autonomous execution within limits -> delegates with allow_autonomous=True
+    cfg.set("investment", "max_single_investment", "230000000")
+    res_real = g4.evaluate_and_execute_autonomous_aircraft(bot_real, min_interval_seconds=0)
+    assert res_real["state"] == "confirmed"
+    assert len(executed_calls) == 1
+    req, allow_auto = executed_calls[0]
+    assert allow_auto is True
+    assert req.company_id == "999888"
+    assert req.delivery_hub_id == "24154254"
+    assert req.plan["model_id"] == "2"
+    assert req.plan["engine_id"] == "7"
+    assert req.plan["hub_id"] == "2499"
+    assert req.plan["destination_id"] == "3939"
+    assert req.plan["checkout_cost"] == 216_929_503
+    assert req.approval_key == aircraft_approval_key(
+        req.plan, profile_id=isolated_g4.label, company_id="999888",
+        delivery_hub_id="24154254", reserve=100000,
+    )
+
+    # 4. AssistedAircraftOrder.run without allow_autonomous=True STILL rejects autonomous mode!
+    journal = InvestmentJournal(profile_id=isolated_g4.label)
+    policy = InvestmentPolicy.from_config(cfg)
+    g3_only = AssistedAircraftOrder(journal, policy, bot_real, read_readiness=lambda _: None)
+    blocked = g3_only.run(
+        req.plan, company_id="999888", delivery_hub_id="24154254",
+        approval_key=req.approval_key, reserve=100000,
+    )
+    assert blocked["state"] == "BLOCKED" and blocked["reasons"] == ["modo_assistido_indisponivel"]

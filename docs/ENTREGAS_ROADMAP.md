@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Executor Autônomo Gate G4 (`autonomous_aircraft_order.py`) e roteamento pós-entrega automático
+
+- Implementado `src/autonomous_aircraft_order.py` reutilizando o núcleo idempotente comprovado de `src/assisted_aircraft_order.py` (`allow_autonomous=True` estritamente controlado, preservando 100% dos contratos G0/G3 existentes). Exige opt-in explícito (`planning_enabled=on`, `mode=autonomous`, `auto_buy_aircraft=on`, `autobuy_aircraft=off`), zero intenções pendentes no `InvestmentJournal`, limites de 24h/ciclo/unidade, vaga livre no hangar, caixa livre conservador (`saldo - reserva - MaintenanceLedger`), resolução exata de modelo/motor, revalidação ao vivo de rota virgem sem evento, cotação real do checkout em 2 passagens (incluindo cabine Y/J/F), registro em `PostDeliveryRoutingStore` e alerta no Telegram.
+- Integrado `PostDeliveryRoutingStore` em `create_routes()` (`src/fleet.py`) para abrir automaticamente a rota planejada assim que a aeronave G3/G4 chega em `Parked`, integrado G4 ao `Bot._cycle()` (`src/bot.py`), exposto `autonomous_g4` em `GET /api/investment/orders` (`src/web.py`) e exibido o estado/motivo G4 no card **Política de Compra** (`assets/web/js/cockpit120.js`, `?v=20261203h`).
+- Validado com `tests/test_autonomous_aircraft_order.py`, suíte de política/UI (`82 passed`), `node --check`, `ruff check`, `compileall` e Chrome headless real (`0` erros JS). Enviado em `codex/autonomia-a0-a1-20261122` com `auto_buy_aircraft=off` por padrão, aguardando autorização explícita para deploy no Raspberry Pi / merge em `main` e ativação em produção.
+
 ## 2026-12-03 — Contador real de aquisições 24h (`Adquiridas (24h): X / Máx`) em Compra de Aeronaves
 
 - Atualizado `GET /api/investment/orders` em `src/web.py` para incluir `usage_24h` (`acquired_count`, `spent_usd`, `awaiting_delivery_count`) calculado a partir de `InvestmentJournal.read_existing(since=time.time() - 86400)`.

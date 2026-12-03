@@ -928,6 +928,16 @@ class Bot:
                         "conferir quadro de pessoal e salários diários")
             self._guard(self._read_header, "atualizar saldo para o planejamento")
             self._guard(lambda: capture_and_plan(self), "consolidar evidências e replanejar expansão")
+            from autonomous_aircraft_order import (
+                evaluate_and_execute_autonomous_aircraft,
+                is_autonomous_g4_enabled,
+            )
+
+            if is_autonomous_g4_enabled(self.config):
+                self._guard(
+                    lambda: evaluate_and_execute_autonomous_aircraft(self),
+                    "avaliar compra autônoma de aeronave (G4)",
+                )
         if (self.config.get_bool("investment", "planning_enabled")
                 and opt("telegram_expansion")):
             from expansion_alerts import publish_expansion_alert

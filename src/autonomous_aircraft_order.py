@@ -1,0 +1,681 @@
+"""Autonomous Aircraft Purchase Coordinator (Gate G4).
+
+Runs on the single Selenium-owning worker thread inside ``Bot._cycle()`` ONLY
+when the operator explicitly enables:
+  - ``[investment] planning_enabled = on``
+  - ``[investment] mode = autonomous``
+  - ``[investment] auto_buy_aircraft = on``
+  - ``[options] autobuy_aircraft = off`` (never coexists with legacy autobuyer)
+
+Every purchase passes the complete 8-stage safety pipeline before delegating
+the real checkout to the proven idempotent ``AssistedAircraftOrder`` engine:
+  1. Policy & mutual-exclusion gate (fails closed on invalid/disabled policy).
+  2. Journal & 24h limits gate (blocks if ANY previous order is unresolved or
+     if 24h acquisition count / daily spend cap would be exceeded).
+  3. Live hangar (>= 1 free slot) & conservative free cash pre-check.
+  4. Exact model & engine resolution against ``market.json`` and
+     ``EngineCatalogRegistry`` (fails closed on missing/ambiguous match).
+  5. Stage-1 SQLite route screening across owned hubs (excluding occupied
+     routes and event-boosted demand).
+  6. Stage-2 live game revalidation (top 3 candidates via ``observe_routes``):
+     requires ``observed_aircraft_on_route == 0``, ``demand_event_warning is False``,
+     live daily demand, and live profit >= ``min_daily_profit``.
+  7. Live delivery hub crosswalk (``read_order_hub_options``) + exact read-only
+     checkout quote (``probe_aircraft_order``) enforcing ``max_single_investment``,
+     ``max_cycle_spend``, remaining ``max_daily_spend``, conservative free cash
+     (preserving ``cash_reserve`` + unsettled ``MaintenanceLedger`` entries),
+     and optional ``max_payback_days``.
+  8. Idempotent submission via ``execute_assisted_g3_on_worker(..., allow_autonomous=True)``
+     with atomic ``claim_submission``, debit verification, post-delivery routing
+     registration and PT-BR Telegram alert.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import paths
+from aircraft_order_preview import AircraftPreviewRequest, probe_aircraft_order
+from airport_catalog import by_id as airport_by_id, game_code
+from assisted_aircraft_order import (
+    AssistedOrderRequest,
+    _live_hangar_free,
+    aircraft_approval_key,
+    execute_assisted_g3_on_worker,
+)
+from economy import load_market
+from engine_catalog import EngineCatalogRegistry
+from flight_history_calibration import FlightHistoryCalibrator
+from gamemode import EASY
+from hub_registry import HubRegistry
+from investment_journal import InvestmentJournal
+from investment_policy import InvestmentPolicy
+from maintenance_ledger import MaintenanceLedger
+from notify import esc
+from owned_delivery_coverage import read_order_hub_options
+from route_observation import RouteObservationRequest, observe_routes
+from route_optimizer import CO2_PER_PAX_KM, estimate_route
+from route_registry import RouteRegistry
+from two_stage_screening import screen_native_demand
+
+log = logging.getLogger("am4bot.aviones")
+
+STATUS_FILENAME = "autonomous_purchase_status.json"
+MIN_ATTEMPT_INTERVAL_SECONDS = 300.0
+TOP_REVALIDATE_CANDIDATES = 3
+
+
+@dataclass(frozen=True)
+class _LiveRouteCandidate:
+    distance: float
+    y: int
+    j: int
+    f: int
+
+
+def _status_path(path: Path | None = None) -> Path:
+    return Path(path) if path is not None else paths.current().data / STATUS_FILENAME
+
+
+def load_autonomous_status(path: Path | None = None) -> dict[str, Any]:
+    """Read the latest persisted Gate G4 evaluation record for the active profile."""
+    target = _status_path(path)
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return raw
+    except (OSError, ValueError):
+        pass
+    return {"state": "idle", "reason": "aguardando_ativacao", "evaluated_at": None}
+
+
+def _save_autonomous_status(record: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+    payload = {
+        "schema_version": 1,
+        "profile_id": paths.current().label,
+        "evaluated_at": time.time(),
+        **record,
+    }
+    try:
+        paths.write_atomic(
+            _status_path(path),
+            json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2),
+            private=True,
+        )
+    except OSError:
+        pass
+    return payload
+
+
+def is_autonomous_g4_enabled(config: Any) -> bool:
+    """Return True only when all explicit operator flags for Gate G4 are enabled and valid."""
+    policy = InvestmentPolicy.from_config(config)
+    return bool(
+        policy.enabled
+        and policy.valid
+        and policy.mode == "autonomous"
+        and policy.auto_buy_aircraft
+        and not policy.legacy_autobuy_aircraft
+    )
+
+
+def resolve_target_model(config: Any, market: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """Resolve the configured target model (goal_model / aircraft_model) from market.json."""
+    wanted = (
+        str(config.get("settings", "goal_model", "") or "").strip()
+        or str(config.get("settings", "aircraft_model", "") or "").strip()
+    )
+    if not wanted or wanted.casefold() in ("auto", "automatic", "automático", "automatico"):
+        return None
+    wanted_cf = wanted.casefold()
+    matches = [
+        dict(row) for row in market
+        if isinstance(row, Mapping)
+        and str(row.get("name") or "").strip().casefold() == wanted_cf
+        and str(row.get("id") or "").isdecimal()
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def resolve_target_engine(
+    config: Any,
+    model_id: str,
+    catalog_snapshot: Mapping[str, Any] | None = None,
+) -> tuple[str | None, str]:
+    """Resolve ``[settings] engine_preference`` to a unique native engine_id from EngineCatalogRegistry."""
+    pref = str(config.get("settings", "engine_preference", "default") or "default").strip()
+    snap = catalog_snapshot if catalog_snapshot is not None else EngineCatalogRegistry().snapshot()
+    entry = (snap.get("models") or {}).get(str(model_id))
+    if not isinstance(entry, Mapping):
+        return None, "catalogo_de_motores_indisponivel"
+    variants = [
+        v for v in (entry.get("variants") or ())
+        if isinstance(v, Mapping) and str(v.get("engine_id") or "").isdecimal() and v.get("available") is not False
+    ]
+    if not variants:
+        return None, "sem_variantes_de_motor_no_catalogo"
+
+    low = pref.casefold()
+    if low.startswith("name:"):
+        needle = pref[5:].strip().casefold()
+        if not needle:
+            return None, "preferencia_de_motor_invalida"
+        hits = [
+            v for v in variants
+            if needle in str(v.get("label") or "").casefold()
+            or needle in str(v.get("name") or "").casefold()
+        ]
+        if len(hits) == 1:
+            return str(hits[0]["engine_id"]), str(hits[0].get("label") or hits[0].get("name") or pref)
+        return None, "motor_configurado_nao_identificado_ou_ambiguo"
+
+    if low == "fastest":
+        ranked = [
+            v for v in variants
+            if isinstance(v.get("speed") or v.get("speed_kmh"), (int, float))
+            and float(v.get("speed") or v.get("speed_kmh")) > 0
+        ]
+        if not ranked:
+            return None, "velocidade_de_motores_indisponivel"
+        best = max(
+            ranked,
+            key=lambda v: (
+                float(v.get("speed") or v.get("speed_kmh")),
+                -float(v.get("fuel") or v.get("fuel_lbs_per_km") or 1e9),
+            ),
+        )
+        return str(best["engine_id"]), str(best.get("label") or best.get("name") or "fastest")
+
+    if low == "economical":
+        ranked = [
+            v for v in variants
+            if isinstance(v.get("fuel") or v.get("fuel_lbs_per_km"), (int, float))
+            and float(v.get("fuel") or v.get("fuel_lbs_per_km")) > 0
+        ]
+        if not ranked:
+            return None, "consumo_de_motores_indisponivel"
+        best = min(
+            ranked,
+            key=lambda v: (
+                float(v.get("fuel") or v.get("fuel_lbs_per_km")),
+                -float(v.get("speed") or v.get("speed_kmh") or 0),
+            ),
+        )
+        return str(best["engine_id"]), str(best.get("label") or best.get("name") or "economical")
+
+    # default: pick the variant marked default, or the first catalog variant if unique
+    defaults = [v for v in variants if v.get("default") is True]
+    chosen = defaults[0] if len(defaults) == 1 else variants[0]
+    return str(chosen["engine_id"]), str(chosen.get("label") or chosen.get("name") or "default")
+
+
+def match_delivery_hub_id(origin_id: str, hub_options: Sequence[Mapping[str, Any]]) -> str | None:
+    """Map an airport ID (e.g. '2499' / DXB) to a unique native #hubSelection delivery_hub_id."""
+    airport = airport_by_id(str(origin_id))
+    code = (game_code(str(origin_id)) or (getattr(airport, "iata", "") if airport else "") or "").strip().upper()
+    icao = (getattr(airport, "icao", "") if airport else "").strip().upper()
+    city = (getattr(airport, "city", "") if airport else "").strip().casefold()
+    name = (getattr(airport, "name", "") if airport else "").strip().casefold()
+
+    exact_code_hits = []
+    text_hits = []
+    for opt in hub_options or ():
+        if not isinstance(opt, Mapping):
+            continue
+        did = str(opt.get("delivery_hub_id") or opt.get("id") or "").strip()
+        if not did.isdecimal():
+            continue
+        label = str(opt.get("label") or opt.get("text") or "").strip()
+        label_up = label.upper()
+        label_cf = label.casefold()
+        tokens = {tok.strip("(),[]- ") for tok in label_up.replace("/", " ").split()}
+        if (code and code in tokens) or (icao and icao in tokens):
+            exact_code_hits.append(did)
+            continue
+        if (city and len(city) >= 3 and city in label_cf) or (name and len(name) >= 4 and name in label_cf):
+            text_hits.append(did)
+
+    unique_code = sorted(set(exact_code_hits))
+    if len(unique_code) == 1:
+        return unique_code[0]
+    unique_text = sorted(set(text_hits))
+    if not unique_code and len(unique_text) == 1:
+        return unique_text[0]
+    return None
+
+
+def _open_maintenance_commitments() -> int:
+    try:
+        return sum(
+            int(item["cost_usd"])
+            for item in MaintenanceLedger().entries()
+            if not item.get("settled") and isinstance(item.get("cost_usd"), (int, float))
+        )
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _occupied_pairs_from_registry() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    id_pairs: list[tuple[str, str]] = []
+    code_pairs: list[tuple[str, str]] = []
+    try:
+        snap = RouteRegistry().snapshot()
+        for rel in snap.get("relations") or ():
+            if not isinstance(rel, Mapping):
+                continue
+            o = rel.get("origin") or {}
+            d = rel.get("destination") or {}
+            oid, did = str(o.get("id") or "").strip(), str(d.get("id") or "").strip()
+            oc, dc = str(o.get("code") or "").strip(), str(d.get("code") or "").strip()
+            if oid and did:
+                id_pairs.append((oid, did))
+            if oc and dc:
+                code_pairs.append((oc, dc))
+    except Exception:  # noqa: BLE001
+        pass
+    return id_pairs, code_pairs
+
+
+def _owned_hub_ids() -> list[str]:
+    try:
+        snap = HubRegistry().snapshot()
+        return sorted({
+            str(h["id"]) for h in (snap.get("hubs") or ())
+            if isinstance(h, Mapping) and str(h.get("id") or "").isdecimal()
+        })
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def evaluate_and_execute_autonomous_aircraft(
+    bot,
+    *,
+    now: float | None = None,
+    min_interval_seconds: float = MIN_ATTEMPT_INTERVAL_SECONDS,
+    status_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run one safe Gate G4 autonomous aircraft evaluation & (if eligible) single purchase."""
+    ts = time.time() if now is None else float(now)
+    cfg = bot.config
+    policy = InvestmentPolicy.from_config(cfg)
+
+    # 1. Explicit opt-in & mutual exclusion gate
+    if getattr(bot, "_observation_only", False) or getattr(bot, "stopping", False):
+        return {"state": "skipped", "reason": "worker_indisponivel"}
+    if not policy.enabled or not policy.valid or policy.mode != "autonomous" or not policy.auto_buy_aircraft:
+        return {"state": "idle", "reason": "compra_autonoma_desligada"}
+    if policy.legacy_autobuy_aircraft:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "compra_legada_ativa_conflito"},
+            path=status_path,
+        )
+
+    # Cooldown check (at most 1 full checkout evaluation every min_interval_seconds)
+    prev = load_autonomous_status(status_path)
+    prev_at = prev.get("evaluated_at")
+    if (min_interval_seconds > 0 and isinstance(prev_at, (int, float))
+            and ts - float(prev_at) < min_interval_seconds
+            and prev.get("state") in ("submitted", "confirmed", "unknown", "dry_run")):
+        return {"state": "skipped", "reason": "intervalo_minimo_entre_tentativas"}
+
+    # 2. Policy caps & journal idempotency / 24h limits
+    if (policy.max_single_investment <= 0 or policy.max_daily_spend <= 0
+            or policy.max_cycle_spend <= 0 or policy.max_acquisitions_per_day <= 0):
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "limites_da_politica_nao_configurados"},
+            path=status_path,
+        )
+
+    profile_id = paths.current().label
+    existing_journal = InvestmentJournal.read_existing(since=ts - 86400)
+    if existing_journal.get("intents"):
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "intencao_anterior_pendente"},
+            path=status_path,
+        )
+    period = existing_journal.get("period_usage") or {}
+    acquired_24h = int(period.get("acquisition_count") or 0)
+    spent_24h = int(period.get("estimated_exposure") or 0)
+    if acquired_24h >= policy.max_acquisitions_per_day:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "limite_diario_de_aquisicoes_atingido",
+             "acquired_24h": acquired_24h, "max_24h": policy.max_acquisitions_per_day},
+            path=status_path,
+        )
+    remaining_daily = policy.max_daily_spend - spent_24h
+    if remaining_daily <= 0:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "limite_diario_de_gasto_atingido",
+             "spent_24h": spent_24h, "max_daily_spend": policy.max_daily_spend},
+            path=status_path,
+        )
+    effective_cap = min(policy.max_single_investment, policy.max_cycle_spend, remaining_daily)
+
+    # 3. Live hangar & conservative free cash gate
+    hangar_free = _live_hangar_free(bot)
+    if type(hangar_free) is not int or hangar_free < 1:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "hangar_sem_vaga_confirmada", "hangar_free": hangar_free},
+            path=status_path,
+        )
+    cash = bot.read_money()
+    if type(cash) is not int or cash <= 0:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "saldo_indisponivel"},
+            path=status_path,
+        )
+    reserve = max(0, int(cfg.get_int("settings", "cash_reserve", 100000)))
+    commitments = _open_maintenance_commitments()
+    free_cash = cash - reserve - commitments
+
+    # 4. Model & engine resolution
+    market = load_market()
+    model = resolve_target_model(cfg, market)
+    if not model:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "modelo_alvo_nao_identificado"},
+            path=status_path,
+        )
+    model_id = str(model["id"])
+    model_name = str(model.get("name") or f"Modelo #{model_id}")
+    base_price = int(model.get("price") or 0)
+    if base_price <= 0:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "preco_base_modelo_indisponivel", "model": model_name},
+            path=status_path,
+        )
+    if base_price > effective_cap:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "preco_base_acima_do_teto",
+             "model": model_name, "base_price": base_price, "effective_cap": effective_cap},
+            path=status_path,
+        )
+    if free_cash < base_price:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "caixa_livre_insuficiente",
+             "model": model_name, "free_cash": free_cash, "base_price": base_price},
+            path=status_path,
+        )
+
+    engine_id, engine_label = resolve_target_engine(cfg, model_id)
+    if not engine_id:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": engine_label, "model": model_name},
+            path=status_path,
+        )
+
+    # 5. Stage-1 SQLite screening (excluding occupied routes and boosted events)
+    owned_hubs = _owned_hub_ids()
+    if not owned_hubs:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "sem_hubs_proprios_no_cadastro", "model": model_name},
+            path=status_path,
+        )
+    occ_ids, occ_codes = _occupied_pairs_from_registry()
+    fuel_price = float(bot.fuel_cost_basis())
+    co2_price = float(bot.co2_cost_basis())
+    load_factor = float(bot.load_factor())
+    mode = getattr(bot, "mode", EASY) or EASY
+    optimal_pricing = bool(cfg.get_bool("options", "optimal_ticket_pricing", False))
+    co2_coeff = FlightHistoryCalibrator().calibrated_co2_coeff(model_name, base=CO2_PER_PAX_KM)
+
+    screening = screen_native_demand(
+        model=model,
+        mode=mode,
+        fuel_price=fuel_price,
+        co2_price=co2_price,
+        load_factor=load_factor,
+        owned_hub_ids=owned_hubs,
+        occupied_id_pairs=occ_ids,
+        occupied_code_pairs=occ_codes,
+        top_k=10,
+        premium=True,
+        optimal_pricing=optimal_pricing,
+        exclude_event_boosted=True,
+        co2_kg_per_pax_km=co2_coeff,
+    )
+    candidates = [
+        row for row in (screening.get("top_k") or ())
+        if float(row.get("profit_per_day") or 0) >= float(policy.min_daily_profit)
+    ][:TOP_REVALIDATE_CANDIDATES]
+    if not candidates:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "sem_rotas_candidatas_elegiveis", "model": model_name},
+            path=status_path,
+        )
+
+    # 6. Stage-2 live game revalidation of top 3 candidates
+    req_routes = RouteObservationRequest.from_payload({
+        "routes": [
+            {
+                "origin_id": str(c["origin_id"]),
+                "destination_id": str(c["destination_id"]),
+                "distance_km": max(1, int(round(float(c["distance_km"])))),
+            }
+            for c in candidates
+        ]
+    })
+    obs = observe_routes(bot, req_routes, budget_seconds=30)
+    live_winner = None
+    for row in obs.get("routes") or ():
+        if row.get("status") != "observed":
+            continue
+        detail = row.get("detail") or {}
+        if detail.get("observed_aircraft_on_route") != 0:
+            continue
+        if detail.get("demand_event_warning") is not False:
+            continue
+        dem = detail.get("daily_demand") or {}
+        if not all(isinstance(dem.get(k), int) and dem[k] >= 0 for k in ("y", "j", "f")):
+            continue
+        dist_km = float(detail.get("distance_km") or 0)
+        runway_ft = int(detail.get("runway_ft") or 0)
+        if dist_km <= 0 or dist_km > float(model.get("range") or 0):
+            continue
+        if runway_ft < int(model.get("runway") or 0):
+            continue
+        est = estimate_route(
+            _LiveRouteCandidate(distance=dist_km, y=dem["y"], j=dem["j"], f=dem["f"]),
+            seats=int(model.get("capacity") or 0),
+            model=model,
+            mode=mode,
+            load_factor=load_factor,
+            fuel_price=fuel_price,
+            co2_price=co2_price,
+            premium=True,
+            optimal_pricing=optimal_pricing,
+            co2_kg_per_pax_km=co2_coeff,
+        )
+        if not est or est.profit_per_day <= 0 or est.profit_per_day < float(policy.min_daily_profit):
+            continue
+        cabin = {"y": int(est.layout[0]), "j": int(est.layout[1]), "f": int(est.layout[2])}
+        if live_winner is None or est.profit_per_day > live_winner["profit_per_day"]:
+            live_winner = {
+                "origin_id": str(row["origin_id"]),
+                "destination_id": str(row["destination_id"]),
+                "origin_code": game_code(str(row["origin_id"])) or str(row["origin_id"]),
+                "destination_code": game_code(str(row["destination_id"])) or str(row["destination_id"]),
+                "distance_km": int(round(dist_km)),
+                "cabin_yjf": cabin,
+                "profit_per_day": float(est.profit_per_day),
+            }
+
+    if not live_winner:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "nenhuma_rota_passou_revalidacao_ao_vivo", "model": model_name},
+            path=status_path,
+        )
+
+    # 7. Live delivery hub mapping + exact read-only checkout quote
+    hub_opts_res = read_order_hub_options(bot, model_id=model_id)
+    delivery_hub_id = match_delivery_hub_id(live_winner["origin_id"], hub_opts_res.get("options") or ())
+    if not delivery_hub_id:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "hub_de_entrega_nao_mapeado",
+             "model": model_name, "route": f"{live_winner['origin_code']}->{live_winner['destination_code']}"},
+            path=status_path,
+        )
+
+    preview_req = AircraftPreviewRequest.from_payload({
+        "model_id": model_id,
+        "delivery_hub_id": delivery_hub_id,
+        "engine_id": engine_id,
+        "configuration_yjf": live_winner["cabin_yjf"],
+        "expected_checkout_cost": base_price,
+    })
+    quote = probe_aircraft_order(bot, preview_req)
+    # Custom Y/J/F cabins add seat modification fees over base_price: re-verify with exact displayed_cost_usd.
+    if (isinstance(quote, Mapping) and quote.get("status") == "mismatch"
+            and type(quote.get("displayed_cost_usd")) is int and quote["displayed_cost_usd"] > 0):
+        preview_req = AircraftPreviewRequest.from_payload({
+            "model_id": model_id,
+            "delivery_hub_id": delivery_hub_id,
+            "engine_id": engine_id,
+            "configuration_yjf": live_winner["cabin_yjf"],
+            "expected_checkout_cost": int(quote["displayed_cost_usd"]),
+        })
+        quote = probe_aircraft_order(bot, preview_req)
+    checkout_cost = quote.get("displayed_cost_usd") if isinstance(quote, Mapping) else None
+    company_id = (
+        (quote.get("company_id") if isinstance(quote, Mapping) else None)
+        or hub_opts_res.get("company_id")
+        or getattr(bot, "_observation_company_id", None)
+    )
+    if (not isinstance(quote, Mapping) or quote.get("order_control_available") is not True
+            or type(checkout_cost) is not int or checkout_cost <= 0 or not company_id):
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "cotacao_real_do_checkout_indisponivel",
+             "model": model_name, "route": f"{live_winner['origin_code']}->{live_winner['destination_code']}"},
+            path=status_path,
+        )
+
+    if checkout_cost > effective_cap:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "custo_checkout_acima_do_teto",
+             "model": model_name, "checkout_cost": checkout_cost, "effective_cap": effective_cap},
+            path=status_path,
+        )
+    if checkout_cost > free_cash:
+        return _save_autonomous_status(
+            {"state": "blocked", "reason": "caixa_livre_insuficiente_no_checkout",
+             "model": model_name, "checkout_cost": checkout_cost, "free_cash": free_cash},
+            path=status_path,
+        )
+    if policy.max_payback_days > 0:
+        payback_days = checkout_cost / max(1.0, live_winner["profit_per_day"])
+        if payback_days > float(policy.max_payback_days):
+            return _save_autonomous_status(
+                {"state": "blocked", "reason": "payback_acima_do_limite",
+                 "model": model_name, "payback_days": round(payback_days, 1),
+                 "max_payback_days": policy.max_payback_days},
+                path=status_path,
+            )
+
+    route_label = f"{live_winner['origin_code']} → {live_winner['destination_code']}"
+    cab = live_winner["cabin_yjf"]
+    cabin_label = f"{cab['y']}Y/{cab['j']}J/{cab['f']}F"
+
+    # 8. Dry-run simulation OR real idempotent execution
+    if getattr(bot, "dry_run", False):
+        log.info(
+            "[SIMULAÇÃO G4] Compraria 1x %s (%s) em %s (%s, %s) por US$ %s (lucro est. US$ %s/dia).",
+            model_name, engine_label, live_winner["origin_code"], route_label, cabin_label,
+            f"{checkout_cost:,}".replace(",", "."),
+            f"{int(live_winner['profit_per_day']):,}".replace(",", "."),
+        )
+        notify_fn = getattr(bot, "notify", None)
+        if callable(notify_fn):
+            notify_fn(
+                f"🧪 <b>SIMULAÇÃO G4</b>: compraria 1x <b>{esc(model_name)}</b> ({esc(engine_label)}) · "
+                f"Rota <b>{esc(route_label)}</b> · Cabine {esc(cabin_label)} · "
+                f"Custo <b>US$ {checkout_cost:,}</b>.".replace(",", "."),
+                silent=True,
+                category="simulation",
+            )
+        return _save_autonomous_status(
+            {
+                "state": "dry_run",
+                "reason": "simulacao_aprovada_sem_gasto",
+                "model": model_name,
+                "engine_id": engine_id,
+                "engine_label": engine_label,
+                "route": route_label,
+                "cabin_yjf": cab,
+                "checkout_cost": checkout_cost,
+                "profit_per_day": round(live_winner["profit_per_day"], 2),
+            },
+            path=status_path,
+        )
+
+    digest = hashlib.sha256(
+        f"g4:{profile_id}:{company_id}:{model_id}:{live_winner['origin_id']}:{live_winner['destination_id']}:{int(ts)}"
+        .encode("utf-8")
+    ).hexdigest()
+    plan = {
+        "kind": "aircraft",
+        "profile_id": profile_id,
+        "plan_id": f"auto_g4_{model_id}_{live_winner['origin_id']}_{live_winner['destination_id']}_{int(ts)}",
+        "snapshot_id": f"sha256:{digest}",
+        "model_id": model_id,
+        "engine_id": engine_id,
+        "hub_id": live_winner["origin_id"],
+        "origin_id": live_winner["origin_id"],
+        "destination_id": live_winner["destination_id"],
+        "configuration_yjf": cab,
+        "checkout_cost": checkout_cost,
+        "estimated_cost": checkout_cost,
+        "capital_costs": {
+            "aircraft_cost": checkout_cost,
+            "engine_delta_cost": 0,
+            "hub_cost": 0,
+            "route_fee": 0,
+            "hangar_cost": 0,
+            "other_fees": 0,
+            "total_investment": checkout_cost,
+        },
+    }
+    approval_key = aircraft_approval_key(
+        plan,
+        profile_id=profile_id,
+        company_id=str(company_id),
+        delivery_hub_id=str(delivery_hub_id),
+        reserve=reserve,
+    )
+    order_req = AssistedOrderRequest.from_payload({
+        "plan": plan,
+        "company_id": str(company_id),
+        "delivery_hub_id": str(delivery_hub_id),
+        "approval_key": approval_key,
+        "reserve": reserve,
+    })
+
+    log.info(
+        "[G4 AUTÔNOMO] Executando compra de 1x %s (%s) · Hub %s · Rota %s · Cabine %s · US$ %s.",
+        model_name, engine_label, live_winner["origin_code"], route_label, cabin_label,
+        f"{checkout_cost:,}".replace(",", "."),
+    )
+    result = execute_assisted_g3_on_worker(bot, order_req, allow_autonomous=True)
+    return _save_autonomous_status(
+        {
+            "state": str(result.get("state") or "unknown").lower(),
+            "reason": ",".join(result.get("reasons") or ()) or "executado_g4",
+            "model": model_name,
+            "engine_id": engine_id,
+            "engine_label": engine_label,
+            "route": route_label,
+            "cabin_yjf": cab,
+            "checkout_cost": checkout_cost,
+            "intent_key": result.get("intent_key"),
+            "observed_aircraft_id": result.get("observed_aircraft_id"),
+            "isolated_checkout_debit": result.get("isolated_checkout_debit"),
+            "post_delivery_registered": result.get("post_delivery_registered"),
+            "telegram_notified": result.get("telegram_notified"),
+        },
+        path=status_path,
+    )

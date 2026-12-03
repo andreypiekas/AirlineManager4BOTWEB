@@ -1419,11 +1419,12 @@
       );
       if (!atLimit && acq24h === 0) acqBadge.className = "c120-badge c120-ok";
       b3Row.appendChild(acqBadge);
-      const autoActive = Boolean(pol.auto_buy_aircraft && pol.execution_available);
+      const g4 = (ordersData && ordersData.autonomous_g4) || {};
+      const autoActive = Boolean(g4.enabled);
       b3Row.appendChild(el(
         "span",
         "c120-badge " + (autoActive ? "c120-ok" : "c120-blocked"),
-        autoActive ? "Auto: ON" : "Auto: OFF"
+        autoActive ? "Auto: ON (G4)" : "Auto: OFF"
       ));
       c3.appendChild(b3Row);
       const dailyCap = pol.max_daily_spend || pol.max_single_investment;
@@ -1431,6 +1432,22 @@
         spent24h > 0
           ? ("Gasto 24h: " + fmtCompact(spent24h) + " / " + fmtCompact(dailyCap) + " · Teto/un.: " + fmtCompact(pol.max_single_investment))
           : ("Teto: " + fmtCompact(pol.max_single_investment) + " · Gasto 24h: US$ 0")));
+      const lastG4 = g4.last_status || {};
+      if (lastG4.evaluated_at && lastG4.reason && lastG4.reason !== "aguardando_ativacao") {
+        const reasonLabels = {
+          intencao_anterior_pendente: "Aguardando entrega do pedido anterior",
+          caixa_livre_insuficiente: "Aguardando caixa livre suficiente",
+          caixa_livre_insuficiente_no_checkout: "Caixa livre abaixo do checkout",
+          hangar_sem_vaga_confirmada: "Aguardando vaga livre no hangar",
+          limite_diario_de_aquisicoes_atingido: "Limite diário de compras atingido",
+          limite_diario_de_gasto_atingido: "Limite diário de gasto atingido",
+          compra_legada_ativa_conflito: "Bloqueado: compra legada ativa",
+          simulacao_aprovada_sem_gasto: "Simulação G4 aprovada (" + (lastG4.route || "") + ")",
+          executado_g4: "Encomenda G4 enviada (" + (lastG4.route || "") + ")",
+        };
+        c3.appendChild(el("div", "c120-card-sub",
+          "G4: " + (reasonLabels[lastG4.reason] || lastG4.reason)));
+      }
       kpiGrid.appendChild(c3);
 
       const c4 = el("div", "c120-card");
