@@ -522,7 +522,7 @@
 
     // Collapsible Advanced Box (hides complex weights & hub thresholds by default!)
     const advDetails = el("details", "c120-advanced-box");
-    advDetails.appendChild(el("summary", "", "▸ Ajustes avançados (hubs, payback mínimo e pesos do ranking)"));
+    advDetails.appendChild(el("summary", "", "Ajustes avançados (hubs, payback mínimo e pesos do ranking)"));
     const advGrid = el("div", "c120-form-grid");
     advGrid.style.marginTop = "12px";
     const fCycleSpend = makeField("pMaxCycle", "Máximo por ciclo (US$)", "number", "", { min: 0 });
@@ -910,20 +910,26 @@
       cfgMsg.textContent = "Salvando política e configurações...";
       try {
         const current = policyData.policy;
-        const nextPolicy = Object.assign({}, current, {
+        const nextPolicy = {
           planning_enabled: Boolean(tPlanning.checked),
           mode: selectedMode,
           auto_buy_aircraft: Boolean(tNewBuy.checked),
           auto_buy_hub: fAutoHub.inp.value === "1",
           max_single_investment: Math.max(0, parseInt(fMaxSingle.inp.value || "0", 10) || 0),
+          max_hub_investment: Math.max(0, parseInt(fHubSingle.inp.value || "0", 10) || 0),
+          max_hub_points: Math.max(0, parseInt(fHubPoints.inp.value || "0", 10) || 0),
           max_daily_spend: Math.max(0, parseInt(fMaxDaily.inp.value || "0", 10) || 0),
           max_cycle_spend: Math.max(0, parseInt(fCycleSpend.inp.value || "0", 10) || 0),
           max_acquisitions_per_day: Math.max(0, Math.min(100, parseInt(fMaxCount.inp.value || "0", 10) || 0)),
           min_daily_profit: Math.max(0, parseInt(fMinProfit.inp.value || "0", 10) || 0),
           max_payback_days: Math.max(0, parseInt(fPayback.inp.value || "0", 10) || 0),
-          max_hub_investment: Math.max(0, parseInt(fHubSingle.inp.value || "0", 10) || 0),
-          max_hub_points: Math.max(0, parseInt(fHubPoints.inp.value || "0", 10) || 0),
-        });
+          profit_weight: Number.isInteger(current.profit_weight) ? current.profit_weight : 35,
+          efficiency_weight: Number.isInteger(current.efficiency_weight) ? current.efficiency_weight : 25,
+          return_weight: Number.isInteger(current.return_weight) ? current.return_weight : 15,
+          risk_weight: Number.isInteger(current.risk_weight) ? current.risk_weight : 10,
+          confidence_weight: Number.isInteger(current.confidence_weight) ? current.confidence_weight : 10,
+          diversification_weight: Number.isInteger(current.diversification_weight) ? current.diversification_weight : 5,
+        };
         await postJson("/api/investment/policy", {
           expected_version: policyData.version,
           policy: nextPolicy,

@@ -1,5 +1,10 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Correção do payload de salvamento da Central de Compra (`melhorias120-ui-fast4-arm64`)
+
+- Corrigido em `assets/web/js/cockpit120.js` o envio de `POST /api/investment/policy` para incluir exclusivamente os 18 campos editáveis exigidos pelo backend (removendo campos somente-leitura de `InvestmentPolicy.report()`), removido o marcador duplicado do `<summary>` de ajustes avançados e atualizado *cache-busting* para `?v=20261203c` em `assets/web/index.html`.
+- Validado em Chrome headless com clique real em **Salvar configuração de compra** (`"Configurações de compra e alertas no Telegram salvas com sucesso!"`, 0 erros de console) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-ui-fast4-arm64`, `healthy`, 0 reinícios, SHA-256 conferido).
+
 ## 2026-12-03 — Correção DOM de `Compra de Aeronaves` e validação em Chrome real (`melhorias120-ui-fast3-arm64`)
 
 - Corrigido em `assets/web/js/cockpit120.js` o erro de runtime `HTMLInputElement.list` somente-leitura (`setAttribute("list", ...)` em `makeField()`), ajustado `extractRowKey()` para switches (`[id^="f_"]`), isolada a inicialização de cada módulo em `boot()` e adicionado *cache-busting* `?v=20261203b` em `assets/web/index.html`.

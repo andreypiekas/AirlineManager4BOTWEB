@@ -1,5 +1,13 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Correção do salvamento da política na Central de Compra (`melhorias120-ui-fast4-arm64`)
+
+- **Causa raiz corrigida em `assets/web/js/cockpit120.js` e `assets/web/index.html`:**
+  - `POST /api/investment/policy` exige exatamente os 18 campos editáveis de política (`set(values) == fields`). O payload anterior copiava chaves somente-leitura retornadas por `InvestmentPolicy.report()` (`valid`, `enabled`, `release_gate`, `execution_available`, `legacy_autobuy_aircraft`, `reasons`), disparando `"Política incompleta ou versão inválida"`.
+  - Corrigido para enviar exatamente os 18 campos canônicos de política, removido o marcador duplicado em `Ajustes avançados` e atualizado *cache-busting* para `?v=20261203c`.
+- **Validação real em Chrome headless + Raspberry Pi (`airlinemanager4botweb:melhorias120-ui-fast4-arm64`):**
+  - Clique real no botão `💾 Salvar configuração de compra` em Chrome headless retornou sucesso (`"Configurações de compra e alertas no Telegram salvas com sucesso!"`) com 0 erros de console JS.
+
 ## 2026-12-03 — Correção DOM na Central de Compra e Parâmetros (`melhorias120-ui-fast3-arm64`)
 
 - **Causa raiz corrigida em `assets/web/js/cockpit120.js` e `assets/web/index.html`:**
