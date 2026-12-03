@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — `README.md` reorganizado e nova referência `docs/REFERENCIA_CONFIGURACOES.md`
+
+- Reestruturado `README.md` para leitura rápida e organizada (~195 linhas): tabela de funcionalidades, início rápido unificado com configuração web em `03/ Parâmetros → 🔐 Conta & Acesso`, galeria completa das 20 capturas, tabela de índice para todos os arquivos de `docs/` e tabela de arquivos de configuração.
+- Extraída a referência detalhada campo a campo (abas Mercado, Frota, Aeronaves/Legado, Opções, Telegram, Conta & Acesso, rotas/duplicidades, múltiplos perfis e DuckDB/SQLite) para [REFERENCIA_CONFIGURACOES.md](REFERENCIA_CONFIGURACOES.md).
+- Validado com `tests/test_screenshots.py`, `tests/test_translation_coverage.py` (10/10 aprovados) e verificação automática de todos os links locais. Publicado em `codex/autonomia-a0-a1-20261122` e sincronizado em `main`.
+
 ## 2026-12-03 — `README.md` e `MANUAL_OPERACAO.md` alinhados ao primeiro acesso pela interface web
 
 - Atualizados no `README.md` os blocos de instalação (**Docker**, **Raspberry Pi / Ubuntu**, **Windows** e **Linux/macOS manual**) e a seção **Painel web e operação contínua** para priorizar o cadastro de login e Telegram direto em **`03/ Parâmetros → 🔐 Conta & Acesso`**, documentar a proteção de primeiro acesso em `IDLE` sem credenciais (`headless = on`) e alinhar os padrões `reroute_duplicates = on` e `block_duplicate_departures = on`.

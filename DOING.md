@@ -1,5 +1,10 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Reorganização completa do `README.md` e criação de `docs/REFERENCIA_CONFIGURACOES.md`
+
+- **`README.md` reestruturado:** enxugado e reorganizado de ~485 para ~195 linhas, com sumário limpo, tabela de funcionalidades, início rápido focado no fluxo web (`03/ Parâmetros → 🔐 Conta & Acesso` para Docker, Raspberry Pi/Ubuntu, Windows e manual), galeria das 20 capturas (respeitando 100% de `test_screenshots.py` e `test_translation_coverage.py`), tabela completa de referências para todos os guias em `docs/` e tabela de arquivos de configuração.
+- **`docs/REFERENCIA_CONFIGURACOES.md` criado:** concentra a referência detalhada campo a campo das 7 abas, motorização, política de rotas/duplicidades/decolagens, saldo em tempo real, múltiplos perfis e comando de pesquisa histórica DuckDB/SQLite, evitando perder qualquer informação técnica ao limpar o `README.md`.
+
 ## 2026-12-03 — `README.md` e `docs/MANUAL_OPERACAO.md` atualizados para acesso direto pelo painel web
 
 - **`README.md` atualizado:**
