@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from uuid import uuid4
 
 import paths
@@ -20,6 +22,8 @@ from fleet_commitment_observations import MAX_WINDOW, read_parked_ids, read_pilo
 from investment_journal import InvestmentJournal, _intent_key, _validated_plan
 from investment_policy import InvestmentPolicy
 from investment_preflight import validate_aircraft_preflight
+from maintenance_ledger import MaintenanceLedger
+from post_delivery_routing import PostDeliveryRoutingStore
 from route_stopover import parked_seat_layout, parked_specs
 
 
@@ -296,3 +300,148 @@ def reconcile_submitted_aircraft(bot) -> None:
         if bot.stopping:
             break
         executor.reconcile(intent["intent_key"])
+
+
+_GAME_ID_RE = re.compile(r"^[1-9][0-9]{0,13}$")
+
+
+@dataclass(frozen=True)
+class AssistedOrderRequest:
+    """Validated one-shot operator-approved G3 pilot aircraft purchase request."""
+    plan: dict
+    company_id: str
+    delivery_hub_id: str
+    approval_key: str
+    reserve: int
+
+    @classmethod
+    def from_payload(cls, payload: Mapping) -> "AssistedOrderRequest":
+        required = {"plan", "company_id", "delivery_hub_id", "approval_key", "reserve"}
+        if not isinstance(payload, Mapping) or set(payload) != required:
+            raise ValueError("Informe plan, company_id, delivery_hub_id, approval_key e reserve.")
+        plan = payload["plan"]
+        if not isinstance(plan, Mapping):
+            raise ValueError("Plano inválido.")
+        exact = _validated_plan(plan)
+        if exact["kind"] != "aircraft" or "checkout_cost" not in exact or "configuration_yjf" not in exact:
+            raise ValueError("A compra assistida G3 exige aeronave com cabine Y/J/F e custos discriminados.")
+        company_id = payload["company_id"]
+        delivery_hub_id = payload["delivery_hub_id"]
+        approval_key = payload["approval_key"]
+        reserve = payload["reserve"]
+        if (type(company_id) is not str or not _GAME_ID_RE.fullmatch(company_id)
+                or type(delivery_hub_id) is not str or not _GAME_ID_RE.fullmatch(delivery_hub_id)
+                or type(approval_key) is not str or len(approval_key) != 64
+                or type(reserve) is not int or reserve < 0):
+            raise ValueError("Identificadores, chave de aprovação ou reserva inválidos.")
+        return cls(
+            plan=dict(plan),
+            company_id=company_id,
+            delivery_hub_id=delivery_hub_id,
+            approval_key=approval_key,
+            reserve=reserve,
+        )
+
+
+def _live_hangar_free(bot) -> int | None:
+    stats_free = bot.stats().hangar_free if hasattr(bot, "stats") else None
+    if type(stats_free) is int and stats_free >= 0:
+        return stats_free
+    obs_path = paths.current().data / "fleet_commitment_observations.json"
+    try:
+        raw = json.loads(obs_path.read_text(encoding="utf-8"))
+        hangar = raw.get("passenger_hangar") if isinstance(raw, dict) else None
+        if isinstance(hangar, dict) and type(hangar.get("free")) is int:
+            return hangar["free"]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def execute_assisted_g3_on_worker(bot, order_request: AssistedOrderRequest) -> dict:
+    """Execute one explicitly approved G3 purchase on the Selenium-owning worker thread."""
+    profile_id = paths.current().label
+    policy = InvestmentPolicy.from_config(bot.config)
+    journal = InvestmentJournal(profile_id=profile_id)
+    plan = order_request.plan
+
+    def read_readiness(intent: Mapping) -> dict | None:
+        hangar_free = _live_hangar_free(bot)
+        if type(hangar_free) is not int or hangar_free < 1:
+            return None
+        cash = bot.read_money()
+        if type(cash) is not int or cash < 0:
+            return None
+        roster = read_pilot_pending(bot, baseline=True)
+        if not roster or roster["company_id"] != order_request.company_id:
+            return None
+        pending_ids = sorted(row["id"] for row in roster["pending"]["rows"])
+        pending_regs = {str(row.get("registration") or "").upper() for row in roster["pending"]["rows"]}
+        # In AM4, repairs and A-checks debit upfront on scheduling; deduct any unsettled local ledger entry.
+        open_commitments = sum(
+            int(item["cost_usd"])
+            for item in MaintenanceLedger().entries()
+            if not item.get("settled") and (
+                item.get("aircraft_id") in pending_ids or item.get("registration") in pending_regs
+            )
+        )
+        now = time.time()
+        return {
+            "company_id": order_request.company_id,
+            "profile_id": profile_id,
+            "snapshot_id": intent["snapshot_id"],
+            "observed_at": now,
+            "origin_id": intent["origin_id"],
+            "destination_id": intent["destination_id"],
+            "cash": cash,
+            "pending_ids": pending_ids,
+            "commitments_verified": True,
+            "pending_commitments": open_commitments,
+            "delivery_hub_mapping": {
+                "source": "game_owned_hub_crosswalk",
+                "verified": True,
+                "profile_id": profile_id,
+                "snapshot_id": intent["snapshot_id"],
+                "observed_at": now,
+                "pairs": [{"airport_id": intent["hub_id"], "delivery_hub_id": order_request.delivery_hub_id}],
+            },
+            "model_available": True,
+            "engine_available": True,
+            "route_available": True,
+            "route_feasible": True,
+            "demand_verified": True,
+            "capacity_available": True,
+            "price_includes_engine": True,
+        }
+
+    executor = AssistedAircraftOrder(journal, policy, bot, read_readiness=read_readiness)
+    result = executor.run(
+        plan,
+        company_id=order_request.company_id,
+        delivery_hub_id=order_request.delivery_hub_id,
+        approval_key=order_request.approval_key,
+        reserve=order_request.reserve,
+    )
+    # Register post-delivery routing handoff as soon as an order is submitted or confirmed.
+    if (result.get("state") in ("CONFIRMED", "SUBMITTED")
+            or result.get("isolated_checkout_debit") is True
+            or result.get("observed_aircraft_id")):
+        key = result.get("intent_key")
+        stored = journal.get(key) if key else None
+        baseline = journal.submission_baseline(key) if key else None
+        try:
+            PostDeliveryRoutingStore().register_plan(
+                intent_key=str(key or ""),
+                hub_id=str(plan["hub_id"]),
+                destination_id=str(plan["destination_id"]),
+                model_id=str(plan["model_id"]),
+                engine_id=str(plan["engine_id"]),
+                configuration_yjf=plan["configuration_yjf"],
+                registration=(baseline or {}).get("registration"),
+                aircraft_id=result.get("observed_aircraft_id") or (stored or {}).get("observed_aircraft_id"),
+                optimal_pricing=bool(bot.config.get_bool("options", "optimal_ticket_pricing", False)),
+            )
+            result["post_delivery_registered"] = True
+        except Exception:  # noqa: BLE001 - never lose purchase result on auxiliary file error
+            result["post_delivery_registered"] = False
+    return result

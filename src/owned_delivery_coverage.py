@@ -100,6 +100,45 @@ def compare_coverage(before, order, after, model_id):
             "disabled_count": sum(row["disabled"] for row in options)}
 
 
+_ORDER_HUB_OPTIONS_WITH_LABELS_JS = r"""
+const panels = document.querySelectorAll('#acModel');
+const selectors = document.querySelectorAll('#hubSelection');
+if (panels.length !== 1 || selectors.length !== 1 || !panels[0].contains(selectors[0]) ||
+    !window.jQuery || window.jQuery.active !== 0 ||
+    panels[0].querySelector('img[src*="loader"], [aria-busy="true"]')) return null;
+const select = selectors[0];
+return Array.from(select.options || []).map(opt => ({
+  id: String(opt.value ?? '').trim(),
+  text: String(opt.textContent ?? '').trim(),
+  disabled: opt.matches(':disabled'),
+  selected: opt.selected === true
+}));
+"""
+
+
+def read_order_hub_options(bot, model_id: str = "2") -> dict:
+    """Read native #hubSelection option IDs and labels for one aircraft model (read-only)."""
+    if type(model_id) is not str or not _ID.fullmatch(model_id):
+        raise ValueError("ID de modelo inválido.")
+    try:
+        bot.close_popup(quiet=True)
+        bot.open_popup("routes_main.php", "Routes", "nav_routes")
+        bot.ajax("ac_orders.php?first=true", "routeAction")
+        bot.ajax(f"ac_orders.php?mode=detail&id={model_id}&charter=0", "acModel")
+        options = WebDriverWait(bot.driver, 10).until(
+            lambda _d: bot.js(_ORDER_HUB_OPTIONS_WITH_LABELS_JS)
+        )
+    finally:
+        bot.close_popup(quiet=True)
+    return {
+        "read_only": True,
+        "company_id": getattr(bot, "_observation_company_id", None),
+        "model_id": model_id,
+        "observed_at": time.time(),
+        "options": options or [],
+    }
+
+
 def coverage_snapshot(path: Path, *, now: float) -> dict:
     """Expose only counts. Never certify a route airport's correspondence."""
     pending = {"status": "unverified", "airport_crosswalk_verified": False}

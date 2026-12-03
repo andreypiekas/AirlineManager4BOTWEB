@@ -64,6 +64,7 @@ from route_creation import has_pending_creation
 from reroute import has_pending_reroute
 from investment_plan_bridge import build_aircraft_intent_plan
 from aircraft_order_preview import AircraftPreviewRequest
+from assisted_aircraft_order import AssistedOrderRequest
 from route_observation import RouteObservationRequest
 from expansion_metrics import build_expansion_metrics
 from portfolio_planner import compare_portfolio
@@ -640,6 +641,21 @@ class WebDashboard:
         except ValueError as exc:
             return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
         return self._admin_probe_result(lambda: self.bot.request_route_observation(routes))
+
+    def delivery_hub_options(self, payload: dict) -> tuple[int, dict]:
+        model_id = payload.get("model_id", "2")
+        if (not set(payload) <= {"model_id"} or type(model_id) is not str
+                or re.fullmatch(r"[1-9][0-9]{0,11}", model_id) is None):
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Informe um ID de modelo válido."}
+        return self._admin_probe_result(lambda: self.bot.request_delivery_hub_options(model_id))
+
+    def assisted_aircraft_order(self, payload: dict) -> tuple[int, dict]:
+        """Dispatch one explicitly approved G3 pilot order through the browser owner."""
+        try:
+            order = AssistedOrderRequest.from_payload(payload)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        return self._admin_probe_result(lambda: self.bot.request_assisted_aircraft_order(order))
 
     @staticmethod
     def _admin_probe_result(request: Callable[[], tuple[str, Optional[dict]]]) -> tuple[int, dict]:
@@ -1313,6 +1329,7 @@ class WebDashboard:
                 admin_probe = path in (
                     "/api/admin/game-source-probe", "/api/admin/flight-history-probe",
                     "/api/admin/aircraft-order-preview", "/api/admin/route-observation",
+                    "/api/admin/delivery-hub-options", "/api/admin/assisted-aircraft-order",
                 )
                 protected_action = path in (
                     "/api/investment/policy", "/api/investment/stop", "/api/investment/approve",
@@ -1348,6 +1365,10 @@ class WebDashboard:
                         status, report = dashboard.flight_history_probe(aircraft_id)
                     elif path == "/api/admin/route-observation":
                         status, report = dashboard.route_observation(payload)
+                    elif path == "/api/admin/delivery-hub-options":
+                        status, report = dashboard.delivery_hub_options(payload)
+                    elif path == "/api/admin/assisted-aircraft-order":
+                        status, report = dashboard.assisted_aircraft_order(payload)
                     else:
                         status, report = dashboard.aircraft_order_preview(payload)
                     return self._json(report, status)

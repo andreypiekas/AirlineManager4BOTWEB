@@ -36,6 +36,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
 from aircraft_order_preview import AircraftPreviewRequest, probe_aircraft_order
+from assisted_aircraft_order import AssistedOrderRequest, execute_assisted_g3_on_worker
 from browser_health import driver_pid, evaluate_browser_health, read_process_rss_mb
 from checklist import check_checklist
 from config import AppConfig
@@ -74,6 +75,8 @@ PROBE_MIN_IDLE_SECONDS = 5.0
 FLIGHT_HISTORY_MIN_IDLE_SECONDS = 8.0
 AIRCRAFT_PREVIEW_MIN_IDLE_SECONDS = 40.0
 ROUTE_OBSERVATION_MIN_IDLE_SECONDS = 30.0
+DELIVERY_HUBS_MIN_IDLE_SECONDS = 15.0
+ASSISTED_ORDER_MIN_IDLE_SECONDS = 45.0
 
 COUNTER_KEYS = ("fuel_bought", "fuel_spent", "co2_bought", "co2_spent", "departures", "routes", "aircraft", "repairs", "checks",
                 "hangar", "campaigns", "campaign_spent", "seats", "seats_spent", "mods", "mods_spent")
@@ -253,6 +256,18 @@ class Bot:
     ) -> tuple[str, Optional[dict]]:
         return self._request_diagnostic_probe(routes, timeout)
 
+    def request_delivery_hub_options(
+        self, model_id: str = "2", timeout: float = 35.0,
+    ) -> tuple[str, Optional[dict]]:
+        if type(model_id) is not str or re.fullmatch(r"[1-9][0-9]{0,11}", model_id) is None:
+            raise ValueError("Invalid model ID")
+        return self._request_diagnostic_probe(("delivery_hubs", model_id), timeout)
+
+    def request_assisted_aircraft_order(
+        self, order: AssistedOrderRequest, timeout: float = 110.0,
+    ) -> tuple[str, Optional[dict]]:
+        return self._request_diagnostic_probe(order, timeout)
+
     def _request_diagnostic_probe(
         self, target: str | AircraftPreviewRequest | RouteObservationRequest | None, timeout: float,
     ) -> tuple[str, Optional[dict]]:
@@ -308,6 +323,18 @@ class Bot:
                     report = observe_routes(self, target)
                     self._require_observation_session()
                     self._verify_observation_company()
+                elif isinstance(target, tuple) and len(target) == 2 and target[0] == "delivery_hubs":
+                    from owned_delivery_coverage import read_order_hub_options
+
+                    self._require_observation_session()
+                    self._verify_observation_company()
+                    report = read_order_hub_options(self, model_id=target[1])
+                    self._require_observation_session()
+                    self._verify_observation_company()
+                elif isinstance(target, AssistedOrderRequest):
+                    self._require_observation_session()
+                    self._verify_observation_company()
+                    report = execute_assisted_g3_on_worker(self, target)
                 elif isinstance(target, str):
                     from game_source_probe import probe_flight_history_structure
 
@@ -1057,6 +1084,10 @@ class Bot:
                                 minimum_idle = AIRCRAFT_PREVIEW_MIN_IDLE_SECONDS
                             elif isinstance(queued_target, RouteObservationRequest):
                                 minimum_idle = ROUTE_OBSERVATION_MIN_IDLE_SECONDS
+                            elif isinstance(queued_target, tuple) and queued_target[:1] == ("delivery_hubs",):
+                                minimum_idle = DELIVERY_HUBS_MIN_IDLE_SECONDS
+                            elif isinstance(queued_target, AssistedOrderRequest):
+                                minimum_idle = ASSISTED_ORDER_MIN_IDLE_SECONDS
                             if deadline - time.monotonic() < minimum_idle:
                                 queued.set_result(("busy", None))
                             else:

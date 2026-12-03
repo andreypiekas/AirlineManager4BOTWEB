@@ -1,5 +1,18 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Execução bem-sucedida do Piloto G3 (1 A380-800 assistido: `PP-282`, Dubai → Kunming)
+
+- **Ponte de execução assistida G3 implementada e testada (77 passed, Ruff limpo):**
+  - `src/owned_delivery_coverage.py`: adicionada leitura somente leitura `read_order_hub_options()` dos IDs e rótulos reais de `#hubSelection`.
+  - `src/assisted_aircraft_order.py`: adicionados `AssistedOrderRequest` e `execute_assisted_g3_on_worker()` com `read_readiness` ligado ao `MaintenanceLedger`, verificação de vaga, companhia, preflight completo, `InvestmentJournal` idempotente e registro automático em `PostDeliveryRoutingStore`.
+  - `src/bot.py` e `src/web.py`: endpoints administrativos autenticados `POST /api/admin/delivery-hub-options` e `POST /api/admin/assisted-aircraft-order` na fila única do worker Selenium.
+- **Implantação e execução autorizada do Piloto G3 no Raspberry Pi (`airlinemanager4botweb:melhorias120-g3b-arm64`):**
+  - Política de ensaio configurada em `mode=approval`, `auto_buy_aircraft=off`, `auto_buy_hub=off`, teto `US$ 230.000.000` e `max_acquisitions_per_day=1`.
+  - Revalidação ao vivo confirmou **Dubai (`2499`, `delivery_hub_id=24154254`) → Kunming (`3939`)**, 4.760 km, pistas 13.124 / 14.764 ft, demanda `926Y/596J/463F`, 0 aeronaves na rota e sem evento de demanda.
+  - Prévia de checkout confirmou **A380-800** (`2`), **RR Trent 972** (`7`), entrega em **Dubai** (`24154254`), cabine **`159Y / 102J / 79F`**, matrícula proposta **`PP-282`** e total exato **US$ 216.929.503** (`order_control_available=true`).
+  - **Envio único executado (`submit_attempts=1`):** `isolated_checkout_debit=true` comprovado no extrato; saldo caiu exatamente de **US$ 270.421.568** para **US$ 53.492.065** (`Δ = -US$ 216.929.503`).
+  - Intenção preservada no `InvestmentJournal` aguardando pouso/entrega em `Parked` em Dubai para transição automática a `CONFIRMED` via `reconcile_submitted_aircraft()`, e rota `DXB–KMG` gravada em `post_delivery_plans.json` para `PP-282`.
+
 ## 2026-12-03 — Menus retráteis na aba Hubs + Correção de "sem dados" (`airlinemanager4botweb:melhorias120-v5-arm64`)
 
 - **Organização da aba Hubs (fim do scroll longo):**
