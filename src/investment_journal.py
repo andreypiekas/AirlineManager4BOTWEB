@@ -358,7 +358,10 @@ class InvestmentJournal:
                     raise ValueError("Confirmação independente e vinculada ao plano obrigatória.")
                 if plan["kind"] == "aircraft":
                     baseline = self._submission_baseline(conn, intent_key)
-                    parked_receipt = confirmation.get("source") == "game_parked_delivery_and_debit"
+                    parked_receipt = confirmation.get("source") in (
+                        "game_parked_delivery_and_debit",
+                        "game_active_fleet_and_debit",
+                    )
                     if parked_receipt and (
                         not baseline or not baseline.get("registration") or not baseline.get("ledger_rows")
                         or row["observed_checkout_debit_at"] is None
@@ -452,7 +455,10 @@ class InvestmentJournal:
             if type(charged) is not int or charged != plan["checkout_cost"]:
                 return False
         source = "simulation_order_list" if self.simulation else "game_order_list"
-        if not self.simulation and evidence.get("source") == "game_parked_delivery_and_debit":
+        if not self.simulation and evidence.get("source") in (
+            "game_parked_delivery_and_debit",
+            "game_active_fleet_and_debit",
+        ):
             return "configuration_yjf" in plan and "checkout_cost" in plan and _game_id(evidence.get("aircraft_id"))
         return evidence.get("source") == source and _game_id(evidence.get("purchase_id"))
 
@@ -569,7 +575,14 @@ class InvestmentJournal:
         if guard is None or guard["owner_token"] != owner_token:
             raise ValueError("Executor sem exclusividade sobre o perfil.")
 
-    def approve_in_cycle(self, intent_key: str, owner_token: str, limit: int) -> str | None:
+    def approve_in_cycle(
+        self,
+        intent_key: str,
+        owner_token: str,
+        limit: int,
+        *,
+        ignore_debit_verified_in_delivery: bool = False,
+    ) -> str | None:
         """Reserve estimated exposure and approve atomically in the active cycle."""
         if type(limit) is not int or limit <= 0:
             return "limite_ciclo_nao_configurado"
@@ -587,6 +600,20 @@ class InvestmentJournal:
                 (self.profile_id,),
             ).fetchone()
             stamp = time.time()
+            if cycle is not None and row["cycle_id"] is None and ignore_debit_verified_in_delivery:
+                blocking_in_cycle = conn.execute(
+                    "SELECT 1 FROM intents WHERE profile_id=? AND intent_key<>? "
+                    "AND (state IN ('APPROVED','PRECHECKED','SUBMITTED') "
+                    "OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL)) LIMIT 1",
+                    (self.profile_id, intent_key),
+                ).fetchone()
+                if blocking_in_cycle is None:
+                    conn.execute(
+                        "UPDATE investment_cycles SET finished_at=? "
+                        "WHERE profile_id=? AND cycle_id=? AND finished_at IS NULL",
+                        (stamp, self.profile_id, cycle["cycle_id"]),
+                    )
+                    cycle = None
             cycle_id = cycle["cycle_id"] if cycle else uuid4().hex
             if cycle is None:
                 conn.execute(
@@ -595,12 +622,21 @@ class InvestmentJournal:
                 )
             if row["cycle_id"] not in (None, cycle_id):
                 return "intencao_de_outro_ciclo"
-            commitments = conn.execute(
-                "SELECT plan_json FROM intents WHERE profile_id=? AND intent_key<>? "
-                "AND (state IN ('APPROVED','PRECHECKED','SUBMITTED','UNKNOWN') "
-                "OR (state='CONFIRMED' AND cycle_id=?))",
-                (self.profile_id, intent_key, cycle_id),
-            )
+            if ignore_debit_verified_in_delivery:
+                commitments = conn.execute(
+                    "SELECT plan_json FROM intents WHERE profile_id=? AND intent_key<>? "
+                    "AND (state IN ('APPROVED','PRECHECKED','SUBMITTED') "
+                    "OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL) "
+                    "OR (state='CONFIRMED' AND cycle_id=?))",
+                    (self.profile_id, intent_key, cycle_id),
+                )
+            else:
+                commitments = conn.execute(
+                    "SELECT plan_json FROM intents WHERE profile_id=? AND intent_key<>? "
+                    "AND (state IN ('APPROVED','PRECHECKED','SUBMITTED','UNKNOWN') "
+                    "OR (state='CONFIRMED' AND cycle_id=?))",
+                    (self.profile_id, intent_key, cycle_id),
+                )
             exposure = sum(json.loads(item["plan_json"])["estimated_cost"] for item in commitments)
             if exposure + json.loads(row["plan_json"])["estimated_cost"] > limit:
                 return "limite_ciclo_esgotado"
@@ -633,8 +669,14 @@ class InvestmentJournal:
                 (time.time(), self.profile_id, cycle_id),
             ).rowcount == 1
 
-    def claim_submission(self, intent_key: str, owner_token: str, *,
-                         baseline: Mapping | None = None) -> bool:
+    def claim_submission(
+        self,
+        intent_key: str,
+        owner_token: str,
+        *,
+        baseline: Mapping | None = None,
+        allow_debit_verified_in_delivery: bool = False,
+    ) -> bool:
         """Claim one submission only under the profile lock and no unknown orders."""
         if (not isinstance(intent_key, str) or _INTENT_KEY.fullmatch(intent_key) is None
                 or not isinstance(owner_token, str) or _PLAN_ID.fullmatch(owner_token) is None):
@@ -650,11 +692,14 @@ class InvestmentJournal:
                 raise KeyError("Intenção não encontrada no perfil.")
             if row["state"] != "PRECHECKED":
                 return False
-            if conn.execute(
+            blocking_query = (
                 "SELECT 1 FROM intents WHERE profile_id=? AND intent_key<>? "
-                "AND state IN ('SUBMITTED', 'UNKNOWN') LIMIT 1",
-                (self.profile_id, intent_key),
-            ).fetchone():
+                "AND (state='SUBMITTED' OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL)) LIMIT 1"
+                if allow_debit_verified_in_delivery
+                else "SELECT 1 FROM intents WHERE profile_id=? AND intent_key<>? "
+                "AND state IN ('SUBMITTED', 'UNKNOWN') LIMIT 1"
+            )
+            if conn.execute(blocking_query, (self.profile_id, intent_key)).fetchone():
                 return False
             stamp = time.time()
             evidence = None
@@ -739,11 +784,21 @@ class InvestmentJournal:
             if (not baseline or "registration" not in baseline or roster.get("profile_id") != self.profile_id
                     or roster.get("company_id") != baseline["company_id"]):
                 return None
+            row = conn.execute(
+                "SELECT observed_checkout_debit_at FROM intents WHERE profile_id=? AND intent_key=?",
+                (self.profile_id, intent_key),
+            ).fetchone()
+            debit_at = row["observed_checkout_debit_at"] if row is not None else None
+            debit_verified = (
+                debit_at is not None
+                and 0 <= debit_at - baseline["submitted_at"] <= 120
+            )
             started = _timestamp_number(roster.get("observed_at"))
             finished = _timestamp_number(roster.get("observed_until"))
             now = time.time()
+            late_window = now - baseline["submitted_at"] > 120
             if (started is None or finished is None or not baseline["submitted_at"] <= started <= finished <= now
-                    or now - baseline["submitted_at"] > 120):
+                    or (late_window and not debit_verified)):
                 return None
             registrations = roster.get("registrations_by_id")
             if (not isinstance(registrations, dict) or not all(registrations.values())
@@ -751,10 +806,16 @@ class InvestmentJournal:
                 return None
             previous = set(baseline["fleet_ids"])
             added = registrations.keys() - previous
-            if len(added) != 1 or not previous <= registrations.keys():
-                return None
-            identity, = added
             tail = baseline["registration"]
+            if late_window and debit_verified:
+                matches = [aid for aid in added if registrations[aid] == tail]
+                if len(matches) != 1:
+                    return None
+                identity = matches[0]
+            else:
+                if len(added) != 1 or not previous <= registrations.keys():
+                    return None
+                identity, = added
             if (not _game_id(identity) or registrations[identity] != tail
                     or sum(reg == tail for reg in registrations.values()) != 1):
                 return None

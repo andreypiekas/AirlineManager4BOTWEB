@@ -26,7 +26,31 @@ from investment_preflight import validate_aircraft_preflight
 from maintenance_ledger import MaintenanceLedger
 from notify import esc
 from post_delivery_routing import PostDeliveryRoutingStore
+from route_registry import RouteRegistry
 from route_stopover import parked_seat_layout, parked_specs
+
+
+def _is_active_routed_aircraft(identity: str, registration: str, submitted_at: float) -> bool:
+    """Confirm via RouteRegistry that an aircraft is already operating an active route post-submit."""
+    try:
+        snap = RouteRegistry().snapshot()
+    except Exception:  # noqa: BLE001 - registry read failure must fail closed
+        return False
+    reg_norm = str(registration or "").strip().upper()
+    for row in snap.get("current_relations") or ():
+        if (str(row.get("aircraft_id") or "") == identity
+                and str(row.get("registration") or "").strip().upper() == reg_norm
+                and isinstance(row.get("game_route_id"), int)
+                and row["game_route_id"] > 0):
+            return True
+    for row in snap.get("relations") or ():
+        if (str(row.get("aircraft_id") or "") == identity
+                and str(row.get("registration") or "").strip().upper() == reg_norm
+                and row.get("route_key")
+                and isinstance(row.get("last_seen"), (int, float))
+                and float(row["last_seen"]) >= float(submitted_at)):
+            return True
+    return False
 
 
 def aircraft_approval_key(plan: Mapping, *, profile_id: str, company_id: str,
@@ -53,16 +77,21 @@ class AssistedAircraftOrder:
         if not identity or "observed_checkout_debit_at" not in intent or not baseline.get("registration"):
             return None
         bot = self.bot
+        parked_specs_match = None
+        parked_seats = None
         try:
             bot.open_popup("routes_main.php", "Routes", "nav_routes")
             parked = read_parked_ids(bot)
-            if not parked or identity not in parked:
+            if parked is None:
                 return None
-            specs = parked_specs(bot, identity)
-            seats = parked_seat_layout(bot, identity)
-            if (not specs or specs.get("id") != intent["hub_id"] or seats is None
-                    or dict(zip("yjf", seats)) != intent["configuration_yjf"]):
-                return None
+            if identity in parked:
+                specs = parked_specs(bot, identity)
+                seats = parked_seat_layout(bot, identity)
+                if (not specs or specs.get("id") != intent["hub_id"] or seats is None
+                        or dict(zip("yjf", seats)) != intent["configuration_yjf"]):
+                    return None
+                parked_specs_match = specs
+                parked_seats = seats
         finally:
             bot.close_popup(quiet=True)
         fleet = read_pilot_pending(bot, baseline=True)
@@ -70,13 +99,29 @@ class AssistedAircraftOrder:
                 or fleet["profile_id"] != intent["profile_id"]
                 or fleet["registrations_by_id"].get(identity) != baseline["registration"]):
             return None
-        # Model and engine come from the bound checkout. The roster, airport,
-        # seat layout and ledger are independent post-submit observations.
-        return {**{k: intent[k] for k in ("profile_id", "model_id", "engine_id", "origin_id", "destination_id")},
-                "source": "game_parked_delivery_and_debit", "verified": True, "observed_at": time.time(),
-                "company_id": fleet["company_id"], "aircraft_id": identity, "registration": baseline["registration"],
-                "hub_id": specs["id"], "delivery_hub_id": baseline["delivery_hub_id"],
-                "configuration_yjf": dict(zip("yjf", seats)), "charged_checkout_cost": intent["checkout_cost"]}
+        if parked_specs_match is not None and parked_seats is not None:
+            # Model and engine come from the bound checkout. The roster, airport,
+            # seat layout and ledger are independent post-submit observations.
+            return {**{k: intent[k] for k in ("profile_id", "model_id", "engine_id", "origin_id", "destination_id")},
+                    "source": "game_parked_delivery_and_debit", "verified": True, "observed_at": time.time(),
+                    "company_id": fleet["company_id"], "aircraft_id": identity,
+                    "registration": baseline["registration"],
+                    "hub_id": parked_specs_match["id"], "delivery_hub_id": baseline["delivery_hub_id"],
+                    "configuration_yjf": dict(zip("yjf", parked_seats)),
+                    "charged_checkout_cost": intent["checkout_cost"]}
+        # Fallback: aircraft was already delivered, left Parked, and is operating an active route.
+        pending_ids = {str(row.get("id") or "") for row in (fleet.get("pending") or {}).get("rows") or ()}
+        if (identity in fleet.get("fleet_ids", ())
+                and identity not in pending_ids
+                and _is_active_routed_aircraft(identity, baseline["registration"], baseline["submitted_at"])):
+            return {**{k: intent[k] for k in ("profile_id", "model_id", "engine_id", "origin_id", "destination_id")},
+                    "source": "game_active_fleet_and_debit", "verified": True, "observed_at": time.time(),
+                    "company_id": fleet["company_id"], "aircraft_id": identity,
+                    "registration": baseline["registration"],
+                    "hub_id": intent["hub_id"], "delivery_hub_id": baseline["delivery_hub_id"],
+                    "configuration_yjf": intent["configuration_yjf"],
+                    "charged_checkout_cost": intent["checkout_cost"]}
+        return None
 
     @contextmanager
     def _exclusive(self):
@@ -149,7 +194,16 @@ class AssistedAircraftOrder:
                     return {"state": "BLOCKED", "intent_key": key, "reasons": ["plano_da_intencao_divergente"]}
                 if existing["state"] not in ("PROPOSED", "APPROVED", "PRECHECKED"):
                     return {"state": existing["state"], "intent_key": key, "reasons": ["intencao_existente"]}
-            if any(row["intent_key"] != key for row in self.journal.unresolved()["intents"]):
+            unresolved = self.journal.unresolved()["intents"]
+            blocking_prior = (
+                any(
+                    row["intent_key"] != key and "observed_checkout_debit_at" not in row
+                    for row in unresolved
+                )
+                if allow_autonomous
+                else any(row["intent_key"] != key for row in unresolved)
+            )
+            if blocking_prior:
                 return {"state": "BLOCKED", "intent_key": key, "reasons": ["intencao_anterior_pendente"]}
             since = time.time() - 86400
             if (self.journal.budget_exposure_since(since, exclude_intent_key=key) + amount > policy.max_daily_spend
@@ -158,7 +212,10 @@ class AssistedAircraftOrder:
                 return {"state": "BLOCKED", "intent_key": key, "reasons": ["limites_de_24h"]}
             intent = {**exact, "intent_key": key, "profile_id": profile_id, "state": "PROPOSED"}
             try:
-                reasons = self._prepare_and_submit(exact, existing or intent, request, company_id, reserve, owner)
+                reasons = self._prepare_and_submit(
+                    exact, existing or intent, request, company_id, reserve, owner,
+                    allow_autonomous=allow_autonomous,
+                )
             except Exception:
                 if (self.journal.get(key) or {}).get("state") == "SUBMITTED":
                     return self._resolve(key, "SUBMITTED")
@@ -168,7 +225,9 @@ class AssistedAircraftOrder:
                 return {"state": state, "intent_key": key, "reasons": reasons}
             return self._resolve(key, "SUBMITTED")
 
-    def _prepare_and_submit(self, plan, intent, request, company_id, reserve, owner) -> list[str]:
+    def _prepare_and_submit(
+        self, plan, intent, request, company_id, reserve, owner, *, allow_autonomous: bool = False,
+    ) -> list[str]:
         bot = self.bot
         key = intent["intent_key"]
         if self._company() != company_id:
@@ -215,7 +274,10 @@ class AssistedAircraftOrder:
                 if quote["order_control_available"] is not True or bot.read_money() != observation["cash"]:
                     return ["controle_de_envio_ou_saldo_divergente"]
                 registered, _ = self.journal.register(plan)
-                cycle_reason = self.journal.approve_in_cycle(key, owner, self.policy.max_cycle_spend)
+                cycle_reason = self.journal.approve_in_cycle(
+                    key, owner, self.policy.max_cycle_spend,
+                    ignore_debit_verified_in_delivery=allow_autonomous,
+                )
                 if cycle_reason:
                     return [cycle_reason]
                 if registered["state"] != "PRECHECKED":
@@ -226,13 +288,17 @@ class AssistedAircraftOrder:
                         {**intent, "state": "APPROVED"}, observation, reserve=reserve,
                     )["ready"]:
                         return False
-                    return self.journal.claim_submission(key, owner, baseline={
-                        "company_id": company_id, "delivery_hub_id": request.delivery_hub_id,
-                        "fleet_ids": roster["fleet_ids"], "observed_at": roster["observed_at"],
-                        **({"registration": registration} if registration else {}),
-                        "cash": observation["cash"],
-                        "ledger_rows": ledger["ledger_rows"], "ledger_observed_at": ledger["observed_at"],
-                    })
+                    return self.journal.claim_submission(
+                        key, owner,
+                        baseline={
+                            "company_id": company_id, "delivery_hub_id": request.delivery_hub_id,
+                            "fleet_ids": roster["fleet_ids"], "observed_at": roster["observed_at"],
+                            **({"registration": registration} if registration else {}),
+                            "cash": observation["cash"],
+                            "ledger_rows": ledger["ledger_rows"], "ledger_observed_at": ledger["observed_at"],
+                        },
+                        allow_debit_verified_in_delivery=allow_autonomous,
+                    )
 
                 return [] if submit(claim) else ["submissao_bloqueada"]
         finally:
@@ -256,7 +322,7 @@ class AssistedAircraftOrder:
                     # An unavailable ledger cannot prevent reading an independent receipt.
                     pass
             if (baseline.get("registration") and aircraft_id is None
-                    and 0 <= time.time() - baseline["submitted_at"] <= MAX_WINDOW):
+                    and (debit is True or 0 <= time.time() - baseline["submitted_at"] <= MAX_WINDOW)):
                 try:
                     roster = read_pilot_pending(self.bot, baseline=True)
                     if roster:
@@ -290,7 +356,12 @@ class AssistedAircraftOrder:
                 raise KeyError("Intenção não encontrada no perfil.")
             if intent["state"] != "UNKNOWN":
                 return {"state": intent["state"], "intent_key": key, "reasons": []}
-            return self._resolve(key, "UNKNOWN")
+            outcome = self._resolve(key, "UNKNOWN")
+            if outcome.get("state") == "CONFIRMED":
+                active = self.journal.active_cycle()
+                if active:
+                    self.journal.finish_cycle(active["cycle_id"], owner)
+            return outcome
 
 
 def _resolve_model_label(model_id: str) -> str:
@@ -369,7 +440,7 @@ def reconcile_submitted_aircraft(bot) -> None:
     candidates = [intent for intent in pending if intent["kind"] == "aircraft"
                   and intent["state"] in ("SUBMITTED", "UNKNOWN")
                   and (intent["state"] == "SUBMITTED" or 0 <= time.time() - intent["updated_at"] <= MAX_WINDOW
-                       or ("observed_checkout_debit_at" in intent and "observed_aircraft_id" in intent))]
+                       or "observed_checkout_debit_at" in intent)]
     if not candidates:
         return
     journal = InvestmentJournal()
@@ -383,6 +454,13 @@ def reconcile_submitted_aircraft(bot) -> None:
         if prior_state != "CONFIRMED" and outcome.get("state") == "CONFIRMED":
             updated = journal.get(intent["intent_key"]) or intent
             baseline = journal.submission_baseline(intent["intent_key"]) or {}
+            history = journal.history(intent["intent_key"])
+            last_ev = (history[-1].get("evidence") or {}) if history else {}
+            if last_ev.get("source") == "game_active_fleet_and_debit":
+                try:
+                    PostDeliveryRoutingStore().mark_state(intent["intent_key"], "routed")
+                except Exception:  # noqa: BLE001 - auxiliary routing state must not block confirmation
+                    pass
             _notify_aircraft_purchase(
                 bot,
                 plan=updated,

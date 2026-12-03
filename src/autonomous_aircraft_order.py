@@ -59,6 +59,7 @@ from investment_policy import InvestmentPolicy
 from maintenance_ledger import MaintenanceLedger
 from notify import esc
 from owned_delivery_coverage import read_order_hub_options
+from post_delivery_routing import PostDeliveryRoutingStore
 from route_observation import RouteObservationRequest, observe_routes
 from route_optimizer import CO2_PER_PAX_KM, estimate_route
 from route_registry import RouteRegistry
@@ -334,7 +335,11 @@ def evaluate_and_execute_autonomous_aircraft(
 
     profile_id = paths.current().label
     existing_journal = InvestmentJournal.read_existing(since=ts - 86400)
-    if existing_journal.get("intents"):
+    unverified_intents = [
+        row for row in (existing_journal.get("intents") or ())
+        if "observed_checkout_debit_at" not in row
+    ]
+    if unverified_intents:
         return _save_autonomous_status(
             {"state": "blocked", "reason": "intencao_anterior_pendente"},
             path=status_path,
@@ -418,6 +423,17 @@ def evaluate_and_execute_autonomous_aircraft(
             path=status_path,
         )
     occ_ids, occ_codes = _occupied_pairs_from_registry()
+    # Reserve routes of any in-delivery aircraft so concurrent autonomous orders never duplicate a route.
+    for row in existing_journal.get("intents") or ():
+        orig = str(row.get("origin_id") or row.get("hub_id") or "").strip()
+        dest = str(row.get("destination_id") or "").strip()
+        if orig and dest:
+            occ_ids.append((orig, dest))
+    for plan_row in PostDeliveryRoutingStore().awaiting():
+        orig = str(plan_row.get("hub_id") or "").strip()
+        dest = str(plan_row.get("destination_id") or "").strip()
+        if orig and dest:
+            occ_ids.append((orig, dest))
     fuel_price = float(bot.fuel_cost_basis())
     co2_price = float(bot.co2_cost_basis())
     load_factor = float(bot.load_factor())

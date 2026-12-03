@@ -303,3 +303,205 @@ def test_g4_dry_run_and_full_autonomous_execution(isolated_g4, monkeypatch):
         approval_key=req.approval_key, reserve=100000,
     )
     assert blocked["state"] == "BLOCKED" and blocked["reasons"] == ["modo_assistido_indisponivel"]
+
+
+def test_late_reconcile_confirms_active_fleet_aircraft_past_window(isolated_g4, monkeypatch):
+    """Exact PP-282 scenario: debit verified within 120s, aircraft delivered & already flying 9h later."""
+    import assisted_aircraft_order as aao
+    from post_delivery_routing import PostDeliveryRoutingStore
+    from route_registry import RouteRegistry
+
+    _seed_g4_data(isolated_g4)
+    cfg = AppConfig()
+    _enable_g4(cfg)
+
+    t0 = time.time()
+    monkeypatch.setattr(time, "time", lambda: t0)
+    journal = InvestmentJournal(profile_id=isolated_g4.label)
+    plan = {
+        "kind": "aircraft", "profile_id": isolated_g4.label,
+        "plan_id": "pp282_order", "snapshot_id": "sha256:" + ("c" * 64),
+        "model_id": "2", "engine_id": "7", "hub_id": "2499", "origin_id": "2499",
+        "destination_id": "3939", "configuration_yjf": {"y": 159, "j": 102, "f": 79},
+        "checkout_cost": 216_929_503, "estimated_cost": 216_929_503,
+        "capital_costs": {
+            "aircraft_cost": 216_929_503, "engine_delta_cost": 0, "hub_cost": 0,
+            "route_fee": 0, "hangar_cost": 0, "other_fees": 0, "total_investment": 216_929_503,
+        },
+    }
+    rec, _ = journal.register(plan)
+    key = rec["intent_key"]
+    owner = "owner_pp282_test"
+    assert journal.acquire_executor(owner)
+    assert journal.approve_in_cycle(key, owner, 230_000_000) is None
+    assert journal.transition(key, "APPROVED", "PRECHECKED")
+    h0, h1, h2 = "0" * 64, "1" * 64, "2" * 64
+    assert journal.claim_submission(key, owner, baseline={
+        "company_id": "999888", "delivery_hub_id": "24154254",
+        "fleet_ids": ["100", "101"], "observed_at": t0,
+        "registration": "PP-282", "cash": 270_421_568,
+        "ledger_rows": [h1, h0], "ledger_observed_at": t0,
+    })
+    monkeypatch.setattr(time, "time", lambda: t0 + 5.0)
+    assert journal.observe_checkout_debit(key, {
+        "observed_at": t0 + 5.0, "cash": 53_492_065,
+        "ledger_rows": [h2, h1, h0],
+        "first_is_checkout": True,
+    }, company_id="999888") is True
+    assert journal.transition(key, "SUBMITTED", "UNKNOWN")
+    assert journal.release_executor(owner)
+
+    PostDeliveryRoutingStore().register_plan(
+        intent_key=key, hub_id="2499", destination_id="3939",
+        model_id="2", engine_id="7", configuration_yjf={"y": 159, "j": 102, "f": 79},
+        registration="PP-282",
+    )
+    assert len(PostDeliveryRoutingStore().awaiting()) == 1
+
+    # Jump 9 hours ahead: PP-282 arrived, left Parked, and is actively flying DXB -> SCL.
+    t_late = t0 + 9 * 3600
+    monkeypatch.setattr(time, "time", lambda: t_late)
+
+    RouteRegistry().record(
+        aircraft_id="26260245", registration="PP-282", model="A380-800",
+        origin={"id": "2499", "code": "DXB", "name": "Dubai"},
+        destination={"id": "4000", "code": "SCL", "name": "Santiago"},
+        source="game",
+    )
+
+    bot, notes = _make_bot(cfg, cash=302_000_000, hangar_free=1)
+    bot.open_popup = lambda *a, **kw: None
+    bot.close_popup = lambda *a, **kw: None
+    bot._require_observation_session = lambda: None
+    bot._verify_observation_company = lambda: None
+
+    monkeypatch.setattr(aao, "read_parked_ids", lambda _: frozenset())
+    monkeypatch.setattr(aao, "read_pilot_pending", lambda _, baseline=False: {
+        "profile_id": isolated_g4.label, "company_id": "999888",
+        "observed_at": t_late - 1.0, "observed_until": t_late,
+        "pending": {"rows": []},
+        "fleet_ids": ["100", "101", "26260245", "26260999"],
+        "registrations_by_id": {
+            "100": "PP-100", "101": "PP-101", "26260245": "PP-282", "26260999": "PP-283",
+        },
+    })
+
+    aao.reconcile_submitted_aircraft(bot)
+
+    updated = journal.get(key)
+    assert updated["observed_aircraft_id"] == "26260245"
+    assert updated["state"] == "CONFIRMED"
+    receipt = journal.history(key)[-1]["evidence"]
+    assert receipt["source"] == "game_active_fleet_and_debit"
+    assert receipt["aircraft_id"] == "26260245"
+    assert receipt["registration"] == "PP-282"
+    assert journal.active_cycle() is None
+    assert PostDeliveryRoutingStore().awaiting() == []
+    assert any(cat == "aircraft" and "PP-282" in text for text, cat in notes)
+
+
+def test_g4_allows_concurrent_purchase_when_prior_order_debit_verified_and_excludes_route(isolated_g4, monkeypatch):
+    """Gate G4 keeps buying when a prior order is in delivery with verified debit, while never duplicating its route."""
+    _seed_g4_data(isolated_g4)
+    now = time.time()
+    # Add a second virgin destination from Dubai (DXB 2499 -> 3940) alongside 2499 -> 3939.
+    with sqlite3.connect(isolated_g4.data / "native_demand.sqlite3") as db:
+        db.execute(
+            "INSERT OR REPLACE INTO demand VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2499", "3940", 850, 520, 390, 5200.0, 13000, 0, now),
+        )
+
+    cfg = AppConfig()
+    _enable_g4(cfg)
+    cfg.set("investment", "max_daily_spend", "690000000")
+    cfg.set("investment", "max_acquisitions_per_day", "3")
+
+    # Seed Order #1 (2499 -> 3939) as UNKNOWN in delivery WITH verified checkout debit.
+    journal = InvestmentJournal(profile_id=isolated_g4.label)
+    plan1 = {
+        "kind": "aircraft", "profile_id": isolated_g4.label,
+        "plan_id": "in_delivery_1", "snapshot_id": "sha256:" + ("d" * 64),
+        "model_id": "2", "engine_id": "7", "hub_id": "2499", "origin_id": "2499",
+        "destination_id": "3939", "configuration_yjf": {"y": 159, "j": 102, "f": 79},
+        "checkout_cost": 216_929_503, "estimated_cost": 216_929_503,
+        "capital_costs": {
+            "aircraft_cost": 216_929_503, "engine_delta_cost": 0, "hub_cost": 0,
+            "route_fee": 0, "hangar_cost": 0, "other_fees": 0, "total_investment": 216_929_503,
+        },
+    }
+    rec1, _ = journal.register(plan1)
+    key1 = rec1["intent_key"]
+    owner1 = "owner_order_1"
+    assert journal.acquire_executor(owner1)
+    assert journal.approve_in_cycle(key1, owner1, 230_000_000) is None
+    assert journal.transition(key1, "APPROVED", "PRECHECKED")
+    h0, h1, h2 = "9" * 64, "a" * 64, "b" * 64
+    assert journal.claim_submission(key1, owner1, baseline={
+        "company_id": "999888", "delivery_hub_id": "24154254",
+        "fleet_ids": ["100"], "observed_at": now,
+        "registration": "PP-282", "cash": 500_000_000,
+        "ledger_rows": [h1, h0], "ledger_observed_at": now,
+    })
+    assert journal.observe_checkout_debit(key1, {
+        "observed_at": now + 3.0, "cash": 283_070_497,
+        "ledger_rows": [h2, h1, h0],
+        "first_is_checkout": True,
+    }, company_id="999888") is True
+    assert journal.transition(key1, "SUBMITTED", "UNKNOWN")
+    assert journal.release_executor(owner1)
+
+    observed_dests: list[str] = []
+
+    def _fake_observe(bot, req, budget_seconds=30):
+        out = []
+        for orig_id, dest_id, _dist in req.routes:
+            observed_dests.append(dest_id)
+            out.append({
+                "origin_id": orig_id, "destination_id": dest_id,
+                "status": "observed",
+                "detail": {
+                    "observed_aircraft_on_route": 0, "demand_event_warning": False,
+                    "daily_demand": {"y": 850, "j": 520, "f": 390},
+                    "distance_km": 5200, "runway_ft": 13000,
+                },
+            })
+        return {"routes": out}
+
+    monkeypatch.setattr(g4, "observe_routes", _fake_observe)
+    monkeypatch.setattr(g4, "read_order_hub_options", lambda bot, model_id="2": {
+        "company_id": "999888", "options": [{"id": "24154254", "label": "Dubai (DXB)"}],
+    })
+    monkeypatch.setattr(g4, "probe_aircraft_order", lambda bot, req: {
+        "status": "matched", "company_id": "999888",
+        "order_control_available": True, "displayed_cost_usd": 216_929_503,
+    })
+    captured_reqs: list[object] = []
+    monkeypatch.setattr(
+        g4, "execute_assisted_g3_on_worker",
+        lambda bot, req, allow_autonomous=False: captured_reqs.append((req, allow_autonomous)) or {
+            "state": "UNKNOWN", "intent_key": "second_order", "isolated_checkout_debit": True,
+        },
+    )
+
+    bot, _ = _make_bot(cfg, cash=302_000_000, hangar_free=1, dry_run=False)
+    res = g4.evaluate_and_execute_autonomous_aircraft(bot, min_interval_seconds=0)
+    assert res["state"] == "unknown"
+    assert len(captured_reqs) == 1
+    req2, allow_auto = captured_reqs[0]
+    assert allow_auto is True
+    # Route 2499 -> 3939 from Order #1 in delivery MUST have been excluded!
+    assert "3939" not in observed_dests
+    assert req2.plan["destination_id"] == "3940"
+
+    # Also verify InvestmentJournal allows Order #2's cycle & claim under allow_debit_verified_in_delivery=True,
+    # while still blocking under default G3 flags!
+    rec2, _ = journal.register(req2.plan)
+    key2 = rec2["intent_key"]
+    owner2 = "owner_order_2"
+    assert journal.acquire_executor(owner2)
+    assert journal.approve_in_cycle(key2, owner2, 230_000_000) == "limite_ciclo_esgotado"
+    assert journal.approve_in_cycle(key2, owner2, 230_000_000, ignore_debit_verified_in_delivery=True) is None
+    assert journal.transition(key2, "APPROVED", "PRECHECKED")
+    assert journal.claim_submission(key2, owner2) is False
+    assert journal.claim_submission(key2, owner2, allow_debit_verified_in_delivery=True) is True
+    assert journal.release_executor(owner2)

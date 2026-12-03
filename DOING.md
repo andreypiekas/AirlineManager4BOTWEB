@@ -1,5 +1,17 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Conciliação tardia de entrega em frota ativa e compras autônomas G4 contínuas com pedido em entrega
+
+- **Conciliação de entrega após 120 s e para aeronaves já em operação (`src/investment_journal.py`, `src/assisted_aircraft_order.py`):**
+  - `InvestmentJournal.observe_checkout_aircraft()` agora permite correlacionar o `aircraft_id` único pela matrícula (`baseline["registration"]`) mesmo após 120 s (e com outras alterações na frota) quando o débito isolado do checkout (`observed_checkout_debit_at`) já foi comprovado nos primeiros 120 s — preservando integralmente a regra estrita dentro da janela imediata e sem débito.
+  - `InvestmentJournal.transition()` / `_confirmed()` e `AssistedAircraftOrder._read_delivery()` passaram a aceitar `source="game_active_fleet_and_debit"` como fallback seguro quando a aeronave já saiu de `Parked`, não consta em `Pending`, aparece ao vivo na frota da companhia com a matrícula exata e já possui rota ativa registrada em `RouteRegistry` após o envio (resolvendo o travamento de `PP-282` em `UNKNOWN` e marcando seu plano pendente em `PostDeliveryRoutingStore` como `routed`, além de encerrar o ciclo em `finish_cycle()`).
+  - `reconcile_submitted_aircraft()` e `_resolve()` continuam conciliando pedidos `UNKNOWN` com `observed_checkout_debit_at` confirmado mesmo após 15 min (`MAX_WINDOW`) e sem `observed_aircraft_id` prévio.
+- **Gate G4 não bloqueia mais novas compras quando o pedido anterior já teve débito comprovado (`src/autonomous_aircraft_order.py`, `src/assisted_aircraft_order.py`, `src/investment_journal.py`):**
+  - Pedidos sem `observed_checkout_debit_at` (resultado incerto de checkout) continuam bloqueando estritamente (`intencao_anterior_pendente`) para evitar compra duplicada.
+  - Quando todos os pedidos em entrega já têm `observed_checkout_debit_at` comprovado (caixa já debitado e vaga já reservada no jogo, além de contabilizados em `acquired_24h` e `spent_24h`), o Gate G4 segue avaliando e comprando novas aeronaves sempre que houver vaga livre no hangar, caixa livre e margem nos limites de 24h (`approve_in_cycle(..., ignore_debit_verified_in_delivery=True)` e `claim_submission(..., allow_debit_verified_in_delivery=True)` exclusivamente em `allow_autonomous=True`).
+  - Todas as rotas de intenções em entrega e de `PostDeliveryRoutingStore().awaiting()` são automaticamente excluídas de `occ_ids` na triagem de 2 estágios para nunca comprar duas aeronaves para a mesma rota.
+- **Validação:** 2 novos testes em `tests/test_autonomous_aircraft_order.py` (cenário real `PP-282` após 9h + compra G4 concorrente com exclusão de rota e validação de ciclo/claim), `82/82` testes pytest aprovados, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard` aprovados.
+
 ## 2026-12-03 — Executor Autônomo de Compra de Aeronaves (Gate G4) e roteamento pós-entrega automático
 
 - **Novo coordenador Gate G4 (`src/autonomous_aircraft_order.py`) + extensão controlada em `src/assisted_aircraft_order.py` (`allow_autonomous=True`):**
