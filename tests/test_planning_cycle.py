@@ -308,9 +308,12 @@ def test_worker_evaluates_sampled_combinations_and_layouts_with_real_replay(work
 
 def test_worker_captures_policy_controls_and_revokes_changed_limits(worker):
     worker.config.set("investment", "planning_enabled", "on")
+    worker.config.set("investment", "aircraft_budget_mode", "fixed")
     worker.config.set("investment", "max_cycle_spend", 1200)
     worker.config.set("investment", "max_daily_spend", 2400)
     worker.config.set("settings", "cash_reserve", 0)
+    worker.config.set("settings", "goal_model", "auto")
+    worker.config.set("settings", "aircraft_model", "")
     snapshot = planning_cycle.capture_and_plan(worker)
     controls = snapshot_summary()["policy_controls"]
     assert {name: proof["value"] for name, proof in controls.items()} == {
@@ -335,9 +338,12 @@ def test_worker_applies_native_historical_spending_without_certifying_period(wor
     from finance_observations import FILENAME, SOURCE
 
     worker.config.set("investment", "planning_enabled", "on")
+    worker.config.set("investment", "aircraft_budget_mode", "fixed")
     worker.config.set("investment", "max_cycle_spend", 1200)
     worker.config.set("investment", "max_daily_spend", 2400)
     worker.config.set("settings", "cash_reserve", 0)
+    worker.config.set("settings", "goal_model", "auto")
+    worker.config.set("settings", "aircraft_model", "")
     finance = {"source": SOURCE, "profile_id": "isolated", "observed_at": int(time.time()) - 5,
                "summary": {"window_hours": 24, "expenses": 4000, "income": 5000,
                            "result": 1000, "fuel_expenses": 100, "quota_expenses": 100,

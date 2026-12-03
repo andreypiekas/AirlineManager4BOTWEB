@@ -27,11 +27,12 @@ def test_option_fallbacks_agree_with_defaults_ini(defaults):
 
 
 def test_nova_politica_de_investimento_inicia_desligada(defaults):
-    assert not defaults.getboolean("investment", "planning_enabled")
+    assert defaults.getboolean("investment", "planning_enabled")
     assert not defaults.getboolean("investment", "auto_buy_aircraft")
     assert not defaults.getboolean("investment", "auto_buy_hub")
-    assert defaults.get("investment", "mode") == "analyze"
-    assert defaults.getint("investment", "max_acquisitions_per_day") == 0
+    assert defaults.get("investment", "mode") == "autonomous"
+    assert defaults.getint("investment", "max_single_investment") == 230_000_000
+    assert defaults.getint("investment", "max_acquisitions_per_day") == 1
     assert defaults.getint("investment", "min_daily_profit") == 0
     assert defaults.getint("investment", "max_payback_days") == 0
     assert defaults.getint("investment", "profit_weight") == 60
@@ -40,7 +41,7 @@ def test_nova_politica_de_investimento_inicia_desligada(defaults):
     assert defaults.getint("investment", "risk_weight") == 0
     assert defaults.getint("investment", "confidence_weight") == 0
     assert defaults.getint("investment", "diversification_weight") == 0
-    assert defaults.getboolean("options", "autobuy_aircraft")
+    assert not defaults.getboolean("options", "autobuy_aircraft")
 
 
 def test_no_personal_data_in_defaults(defaults):

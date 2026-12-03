@@ -518,11 +518,14 @@ def test_a4_api_enforces_live_policy_and_rolling_journal(registry, monkeypatch):
                         investment_plan_bridge.build_aircraft_intent_plan(portfolio, evaluation, now=NOW))
     endpoint = "/api/investment/audited-expansion"
     with served(registry.path.parent) as (port, cfg):
-        for key, value in (("planning_enabled", "on"), ("max_single_investment", 20000),
+        for key, value in (("planning_enabled", "on"), ("aircraft_budget_mode", "fixed"),
+                           ("max_single_investment", 20000),
                            ("max_daily_spend", 50000), ("max_cycle_spend", 30000),
                            ("max_acquisitions_per_day", 2)):
             cfg.set("investment", key, value)
         cfg.set("settings", "cash_reserve", 5000)
+        cfg.set("settings", "goal_model", "auto")
+        cfg.set("settings", "aircraft_model", "")
         status, result = request(port, "GET", endpoint, headers=auth())
         assert status == 200
         assert result["purchase_plan_preview"] is not None, result["purchase_plan_blockers"]

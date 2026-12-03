@@ -1,5 +1,14 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Configurações operacionais sincronizadas em `config/defaults.ini` e publicadas na `main`
+
+- Copiadas as configurações operacionais e de estratégia do perfil em produção no Raspberry Pi para `config/defaults.ini` (com `OPTION_DEFAULTS` sincronizado em `src/settings_schema.py`), excluindo estritamente acesso/rede (`[web] host = 127.0.0.1`), credenciais de login (`secrets.ini`) e configurações/segredos do Telegram (`summary_hour = 9` e `telegram_*`):
+  - `[settings]`: `fuel_price_good=800`, `co2_price_good=180`, `fuel_quantity_buy=99999999`, `co2_quantity_buy=99999999`, `market_max_spend_pct=45`, `check_hours_min=10`, `route_max_distance_big=21000`, `aircraft_model=A380-800`, `engine_preference=name:Trent 972`, `goal_model=A380-800`.
+  - `[options]`: `headless=on`, `start_on_launch=on`, `block_duplicate_departures=on`, `reroute_duplicates=on`, `autobuy_aircraft=off`, `goal_invest=off`, `auto_hangar=off`, `collect_engine_catalog=on`.
+  - `[investment]`: `planning_enabled=on`, `mode=autonomous`, `aircraft_budget_mode=available_cash`, `max_single_investment=230000000`, `max_daily_spend=230000000`, `max_cycle_spend=230000000`, `max_acquisitions_per_day=1`, mantendo `auto_buy_aircraft=off` e `auto_buy_hub=off`.
+- Ajustados os testes unitários que dependiam dos padrões anteriores (`tests/test_defaults.py`, `tests/test_engine_catalog.py`, `tests/test_settings_workspace.py`, `tests/test_investment_policy_web.py`, `tests/test_audited_economics_registry.py`, `tests/test_planning_cycle.py`).
+- Validado com `ruff check`, `compileall`, suíte completa `pytest` (**2.611 aprovados, 2 pulados, 0 falhas**) e smoke test ao vivo do `WebDashboard` em perfil limpo (HTTP 200 em `/`, `/api/status`, `/api/settings`, `/api/investment/policy` e `/api/account/secrets-status`, sem segredos). Com autorização explícita do operador, integrado à `main` e enviado para `origin/main` e `origin/codex/autonomia-a0-a1-20261122`.
+
 ## 2026-12-03 — Manual de Operação, atualização completa da documentação, 15 screenshots e merge autorizado na `main`
 
 - Criado [MANUAL_OPERACAO.md](MANUAL_OPERACAO.md) com manual operacional completo em PT-BR (arquitetura, primeiro acesso seguro pela UI, operação diária, 7 abas de Parâmetros, passo a passo da Central de Compra G3, detecção automática de Chat ID do Telegram, comandos Docker/Raspberry Pi e FAQ) e atualizado [README.md](../README.md).

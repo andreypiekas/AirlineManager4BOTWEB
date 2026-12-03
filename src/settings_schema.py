@@ -124,7 +124,7 @@ TABS = [
 ]
 
 # Switches that default to on when the key is missing from config/defaults.ini too (tests/ keep both in step)
-OPTION_DEFAULTS = {"auto_restart": True, "auto_hangar": True, "goal_invest": True, "auto_seats": True, "auto_mods": True,
+OPTION_DEFAULTS = {"auto_restart": True, "auto_seats": True, "auto_mods": True,
                    "auto_marketing": True, "marketing_eco": True, "auto_checklist": True}
 
 _LIMITS = {

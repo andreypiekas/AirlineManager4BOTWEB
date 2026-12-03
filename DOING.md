@@ -1,5 +1,14 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Sincronização das configurações operacionais do bot em `config/defaults.ini` para a `main`
+
+- **Padrões atualizados em `config/defaults.ini` (e `src/settings_schema.py`):**
+  - `[settings]`: `fuel_price_good = 800`, `co2_price_good = 180`, `fuel_quantity_buy = 99999999`, `co2_quantity_buy = 99999999`, `market_max_spend_pct = 45`, `check_hours_min = 10`, `route_max_distance_big = 21000`, `aircraft_model = A380-800`, `engine_preference = name:Trent 972`, `goal_model = A380-800`.
+  - `[options]`: `headless = on`, `start_on_launch = on`, `block_duplicate_departures = on`, `reroute_duplicates = on`, `autobuy_aircraft = off`, `goal_invest = off`, `auto_hangar = off`, `collect_engine_catalog = on` (e `OPTION_DEFAULTS` em `src/settings_schema.py` alinhado).
+  - `[investment]`: `planning_enabled = on`, `mode = autonomous`, `aircraft_budget_mode = available_cash`, `max_single_investment = 230000000`, `max_daily_spend = 230000000`, `max_cycle_spend = 230000000`, `max_acquisitions_per_day = 1` — mantendo com segurança `auto_buy_aircraft = off` e `auto_buy_hub = off`.
+  - **Excluídos intencionalmente (nenhum dado pessoal/acesso):** `[web] host` mantido em `127.0.0.1`, login/credenciais ausentes (`secrets.ini`), `summary_hour = 9` e todas as opções `telegram_*` preservadas nos padrões neutros do repositório.
+- **Testes e execução ao vivo:** suíte completa `pytest` aprovada (**2.611 aprovados, 2 pulados, 0 falhas** após alinhar testes de padrões e isolamento de fixtures em `tests/`), `ruff check` e `compileall` limpos, e smoke test ao vivo do `WebDashboard` em perfil limpo validando HTTP 200 e todos os novos valores padrão.
+
 ## 2026-12-03 — Documentação completa, Manual de Operação, 15 screenshots atualizadas e publicação na `main`
 
 - **Manual de Operação criado (`docs/MANUAL_OPERACAO.md`):** guia prático completo cobrindo arquitetura e segurança (`secrets.ini` `0600`), primeiro acesso pela UI (`🔐 Conta & Acesso`), operação diária aba por aba, organização das 7 abas de Parâmetros, passo a passo da Central de Compra G3 (`06/ Compra de Aeronaves`), detecção automática de Chat ID no Telegram, otimizações de performance/comandos Docker no Raspberry Pi e FAQ.

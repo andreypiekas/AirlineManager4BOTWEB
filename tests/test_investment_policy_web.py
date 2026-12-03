@@ -43,8 +43,17 @@ POLICY = {
 def served(tmp_path):
     secrets = tmp_path / "secrets.ini"
     secrets.write_text(f"[web]\ntoken={TOKEN}\n", encoding="utf-8")
+    settings = tmp_path / "settings.ini"
+    settings.write_text(
+        "[options]\nautobuy_aircraft = on\n\n"
+        "[investment]\nplanning_enabled = off\nmode = analyze\n"
+        "auto_buy_aircraft = off\nauto_buy_hub = off\n"
+        "max_single_investment = 0\nmax_daily_spend = 0\n"
+        "max_cycle_spend = 0\nmax_acquisitions_per_day = 0\n",
+        encoding="utf-8",
+    )
     config = AppConfig(
-        settings_file=tmp_path / "settings.ini",
+        settings_file=settings,
         secrets_file=secrets,
         defaults_file=ROOT / "config/defaults.ini",
     )

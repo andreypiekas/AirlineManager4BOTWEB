@@ -138,7 +138,7 @@ def test_native_order_list_supplies_research_without_a_purchase_cache(tmp_path, 
 def test_engine_collection_limit_is_configurable_and_clamped():
     defaults = ConfigParser(interpolation=None)
     defaults.read(Path(__file__).resolve().parents[1] / "config/defaults.ini", encoding="utf-8")
-    assert defaults.getboolean("options", "collect_engine_catalog") is False
+    assert defaults.getboolean("options", "collect_engine_catalog") is True
     assert defaults.getint("settings", "engine_models_per_cycle") == 2
     assert "engine_models_per_cycle" in dict(AIRCRAFT_FIELDS)
     assert "collect_engine_catalog" in dict(AIRCRAFT_SWITCHES)
