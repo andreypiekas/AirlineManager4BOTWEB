@@ -1,6 +1,7 @@
 """Read-only stopover hypotheses for future aircraft, isolated from route creation."""
 from __future__ import annotations
 
+from bisect import bisect_left
 import json
 import math
 import re
@@ -16,6 +17,8 @@ from route_stopover import _CANDIDATES, research_details
 SOURCE = "game_map_and_leg_details_v1"
 _LOCK = threading.RLock()
 _MAX_RECORDS = 10000
+_AIRPORT_ID_RE = re.compile(r"[1-9][0-9]{0,11}")
+_MODEL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _MAP_SNAPSHOT = r"""
 const [from, to] = arguments;
 const airports = window.airportIconData || [];
@@ -45,8 +48,8 @@ def _airport(value):
 
 def _key(subject):
     fields = tuple(subject.get(field) for field in ("origin_id", "destination_id", "model_id", "engine_id"))
-    if (all(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,11}", value) for value in fields[:2])
-            and all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) for value in fields[2:])
+    if (all(isinstance(value, str) and _AIRPORT_ID_RE.fullmatch(value) for value in fields[:2])
+            and all(isinstance(value, str) and _MODEL_ID_RE.fullmatch(value) for value in fields[2:])
             and fields[0] != fields[1]):
         return ":".join(fields)
     return None
@@ -205,10 +208,94 @@ class StopoverResearchRegistry:
         return result
 
 
-def collect_stopover(bot, registry, subjects):
+def select_next_subject(registry: StopoverResearchRegistry, samples, options, now: float) -> list[tuple[dict, dict]]:
+    """Fast, mathematically equivalent hub-first selector avoiding O(|samples| * |options|) scans.
+
+    ``StopoverResearchRegistry.reserve`` prioritizes strictly by ``(hub_stamp, hub, wrapped, key)``.
+    Grouping valid samples by hub and scanning only the highest-priority hub that has at least
+    one eligible ``(sample, model, variant)`` pair yields the exact same winner in milliseconds
+    even with 5,000+ samples and 450+ engine variants.
+    """
+    valid_options: list[tuple[float, str, str, dict, dict]] = []
+    for model, variant in options:
+        detail = variant.get("engine_detail") if variant else None
+        if (not detail or variant.get("engine_available") is not True
+                or detail.get("model_identity_verified") is not True):
+            continue
+        metrics = detail.get("metrics") or {}
+        reach = metrics.get("range_km")
+        runway = metrics.get("required_runway_ft")
+        stamp = detail.get("observed_at")
+        model_id = model.get("id")
+        engine_id = variant.get("engine_id")
+        if (not _positive(reach) or type(runway) is not int or not 0 < runway <= 30000
+                or not _positive(stamp) or not 0 <= now - stamp <= 3 * 86400
+                or not isinstance(model_id, str) or not _MODEL_ID_RE.fullmatch(model_id)
+                or not isinstance(engine_id, str) or not _MODEL_ID_RE.fullmatch(engine_id)):
+            continue
+        valid_options.append((float(reach), model_id, engine_id, model, variant))
+    if not valid_options:
+        return []
+    valid_options.sort(key=lambda item: item[0])
+    option_ranges = [item[0] for item in valid_options]
+    min_reach = option_ranges[0]
+
+    by_hub: dict[str, list[tuple[float, str, dict]]] = {}
+    for sample in samples:
+        if sample.get("source") != "game_route_search":
+            continue
+        distance = sample.get("distance_km")
+        route_stamp = sample.get("observed_at")
+        origin = sample.get("origin_id")
+        destination = sample.get("destination_id")
+        if (not _positive(distance) or not min_reach < distance <= 25000
+                or not _positive(route_stamp) or not 0 <= now - route_stamp <= 3 * 86400
+                or not _airport(origin) or not _airport(destination) or origin == destination
+                or not _AIRPORT_ID_RE.fullmatch(origin) or not _AIRPORT_ID_RE.fullmatch(destination)):
+            continue
+        by_hub.setdefault(origin, []).append((float(distance), destination, sample))
+    if not by_hub:
+        return []
+
+    with _LOCK:
+        records = registry._load()
+
+    def hub_priority(hub: str) -> tuple[float, str]:
+        cursor = records.get("@hub:" + hub)
+        stamp = cursor.get("attempted_at") if isinstance(cursor, dict) else None
+        return (stamp if _positive(stamp) and stamp <= now else 0, hub)
+
+    for hub in sorted(by_hub, key=hub_priority):
+        cursor = records.get("@hub:" + hub)
+        last_key = cursor.get("last_key") if isinstance(cursor, dict) else None
+        has_last = isinstance(last_key, str)
+        best_rank: tuple[bool, str] | None = None
+        best_choice: tuple[dict, dict, dict] | None = None
+        for distance, destination, sample in by_hub[hub]:
+            limit = bisect_left(option_ranges, distance)
+            if limit <= 0:
+                continue
+            prefix = f"{hub}:{destination}:"
+            for idx in range(limit):
+                _, model_id, engine_id, model, variant = valid_options[idx]
+                key = f"{prefix}{model_id}:{engine_id}"
+                rank = (has_last and key <= last_key, key)
+                if best_rank is None or rank < best_rank:
+                    best_rank = rank
+                    best_choice = (sample, model, variant)
+        if best_choice is not None:
+            sample, model, variant = best_choice
+            subject = subject_for(sample, model, variant, now)
+            if subject is not None:
+                return [(subject, sample)]
+    return []
+
+
+def collect_stopover(bot, registry, subjects, *, budget_seconds: float | None = 25.0):
     """At most two suggested stops and two reads of each leg per cycle."""
     if getattr(bot, "stopping", False):
         return 0
+    deadline = (time.monotonic() + budget_seconds) if budget_seconds and budget_seconds > 0 else None
     attempt = time.time()
     selected = registry.reserve(subjects, attempt)
     if selected is None:
@@ -228,7 +315,7 @@ def collect_stopover(bot, registry, subjects):
         if suggestions:
             offset %= len(suggestions)
         for candidate in (suggestions[offset:] + suggestions[:offset])[:2]:
-            if getattr(bot, "stopping", False):
+            if getattr(bot, "stopping", False) or (deadline is not None and time.monotonic() >= deadline):
                 return 0
             if not isinstance(candidate, dict):
                 continue
@@ -239,10 +326,10 @@ def collect_stopover(bot, registry, subjects):
                 continue
             legs = []
             for dep, arr in ((origin, stop), (stop, destination)):
-                if getattr(bot, "stopping", False):
+                if getattr(bot, "stopping", False) or (deadline is not None and time.monotonic() >= deadline):
                     return 0
                 a = research_details(bot, dep, arr)
-                if getattr(bot, "stopping", False):
+                if getattr(bot, "stopping", False) or (deadline is not None and time.monotonic() >= deadline):
                     return 0
                 b = research_details(bot, dep, arr)
                 legs.append(validated_detail(b, dep, arr) if a == b else None)

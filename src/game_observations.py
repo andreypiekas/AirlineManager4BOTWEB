@@ -1060,7 +1060,7 @@ def collect_hub_stopovers(bot: object) -> int:
     """Bound research per scope; use the same correlated engine catalogue as planning."""
     from economy import load_market_evidence
     from owned_hub_research_feed import _models, engine_variants
-    from stopover_research import collect_stopover, subject_for
+    from stopover_research import collect_stopover, select_next_subject
 
     if getattr(bot, "stopping", False) or not bot.config.get_bool("investment", "planning_enabled"):
         return 0
@@ -1085,11 +1085,10 @@ def collect_hub_stopovers(bot: object) -> int:
     ):
         if getattr(bot, "stopping", False):
             break
-        subjects = ((subject, sample) for sample in snapshot["samples"]
-                    if sample.get("source") == "game_route_search"
-                    for model, variant in options
-                    if (subject := subject_for(sample, model, variant, now)) is not None)
-        count += collect_stopover(bot, registry.stopover_research_registry(), subjects)
+        stopover_reg = registry.stopover_research_registry()
+        subjects = select_next_subject(stopover_reg, snapshot["samples"], options, now)
+        if subjects:
+            count += collect_stopover(bot, stopover_reg, subjects)
     if count:
         log.info("Pesquisa de escalas: %d combinações dimensionais observadas.", count)
     return count

@@ -502,6 +502,7 @@ footer strong { font-weight: 600; color: var(--aqua); }
       <span class="pill" id="pill" role="status" aria-live="polite"><span class="dot"></span><span id="state">Iniciando…</span></span>
       <span class="badge" id="dry" hidden data-t="🧪 Simulação">🧪 Simulação</span>
       <span class="next" id="next" aria-live="polite"></span>
+      <span class="worker-step" id="workerStep" aria-live="polite"></span>
     </div>
     <nav class="nav-list" aria-label="Seções">
       <a href="#overview"><span class="index">01/</span><span data-t="Visão geral">Visão geral</span></a>
@@ -509,6 +510,7 @@ footer strong { font-weight: 600; color: var(--aqua); }
       <a href="#parameters"><span class="index">03/</span><span data-t="Parâmetros">Parâmetros</span></a>
       <a href="#routes"><span class="index">04/</span><span data-t="Rotas e aeronaves">Rotas e aeronaves</span></a>
       <a href="#hubs"><span class="index">05/</span><span data-t="Hubs e Aeronaves">Hubs e Aeronaves</span></a>
+      <a href="#purchase"><span class="index">06/</span><span data-t="Compra de Aeronaves">Compra de Aeronaves</span></a>
     </nav>
     <div class="side-actions">
       <span class="eyebrow" data-t="COMANDOS / CONTROLE">COMANDOS / CONTROLE</span>
@@ -906,6 +908,19 @@ footer strong { font-weight: 600; color: var(--aqua); }
         </div>
       </details>
     </section>
+  </main>
+  <main class="workspace settings-workspace" id="purchaseView" hidden>
+    <div class="topline"><span class="path">AM4 / OPERATIONS / PURCHASE</span><span data-t="CENTRAL DE COMPRA">CENTRAL DE COMPRA</span><span class="live">● GATE G3 READY</span></div>
+    <header class="settings-hero">
+      <span class="eyebrow" data-t="EXPANSÃO / AQUISIÇÃO INTELIGENTE">EXPANSÃO / AQUISIÇÃO INTELIGENTE</span>
+      <h1>COMPRA DE AERONAVES<span>.</span></h1>
+      <p data-t="Configure limites, alertas no Telegram e execute compras assistidas passo a passo com conferência real do jogo.">
+        Configure limites, alertas no Telegram e execute compras assistidas passo a passo com conferência real do jogo.
+      </p>
+      <a href="#overview" class="settings-back" data-t="← Voltar ao painel">← Voltar ao painel</a>
+    </header>
+    <div id="purchaseAppRoot"></div>
+    <footer><span data-t="Compras protegidas por conferência real no jogo e confirmação explícita.">Compras protegidas por conferência real no jogo e confirmação explícita.</span><strong>AM4 / PURCHASE CONTROL</strong></footer>
   </main>
 </div>
 <script>
@@ -1764,6 +1779,13 @@ function renderStatus(s) {
   $("next").textContent = s.next_cycle_in != null ? tr("Próxima verificação em {x}", clock(s.next_cycle_in))
     : s.restart_in != null ? tr("Reinício automático em {x}", clock(s.restart_in))
     : s.alive && s.state_key === "RUNNING" ? tr("Verificando…") : "";
+  const ws = $("workerStep");
+  if (ws) {
+    const act = s.worker_activity || {};
+    ws.textContent = act.current_step
+      ? "⚙ " + act.current_step + (act.step_elapsed_seconds != null ? " (" + act.step_elapsed_seconds + "s)" : "")
+      : (s.alive && act.probe_ready ? "✓ Fila livre (pronto para consultas)" : "");
+  }
   $("btnStart").disabled = s.alive;
   $("btnStop").disabled = !s.alive || s.state_key === "STOPPING";
   $("btnNow").disabled = !(s.alive && s.next_cycle_in != null);
@@ -2208,13 +2230,15 @@ function activateWorkspaceFromHash() {
   const isSettings = target === "#parameters";
   const isRoutes = target === "#routes";
   const isHubs = target === "#hubs";
-  $("overview").hidden = isSettings || isRoutes || isHubs;
+  const isPurchase = target === "#purchase";
+  $("overview").hidden = isSettings || isRoutes || isHubs || isPurchase;
   $("settingsView").hidden = !isSettings;
   $("routesView").hidden = !isRoutes;
   $("hubsView").hidden = !isHubs;
+  if ($("purchaseView")) { $("purchaseView").hidden = !isPurchase; }
   if (isRoutes) { loadRoutes(); }
   if (isHubs) { loadHubs(); loadNativeDemand(); }
-  const current = isHubs ? "#hubs" : isRoutes ? "#routes" : isSettings ? "#parameters" : target === "#activity" ? "#activity" : "#overview";
+  const current = isPurchase ? "#purchase" : isHubs ? "#hubs" : isRoutes ? "#routes" : isSettings ? "#parameters" : target === "#activity" ? "#activity" : "#overview";
   for (const link of document.querySelectorAll(".nav-list a")) {
     const selected = link.getAttribute("href") === current;
     link.classList.toggle("active", selected);

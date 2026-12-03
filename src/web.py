@@ -883,27 +883,6 @@ class WebDashboard:
             self.cfg.get_bool("options", "optimal_ticket_pricing", False)
             if optimal_pricing is None else bool(optimal_pricing)
         )
-        registry = RouteRegistry().snapshot()
-        relations = registry.get("current_relations") or registry.get("relations") or []
-        occupied_ids: list[tuple[str, str]] = []
-        occupied_codes: list[tuple[str, str]] = []
-        for entry in relations:
-            if not isinstance(entry, dict):
-                continue
-            orig = entry.get("origin") if isinstance(entry.get("origin"), dict) else {}
-            dest = entry.get("destination") if isinstance(entry.get("destination"), dict) else {}
-            if orig.get("id") and dest.get("id"):
-                occupied_ids.append((str(orig["id"]), str(dest["id"])))
-            if orig.get("code") and dest.get("code"):
-                occupied_codes.append((str(orig["code"]), str(dest["code"])))
-        hubs = HubRegistry().snapshot().get("hubs") or []
-        owned_hub_ids = [
-            str(info["id"]) for info in hubs
-            if isinstance(info, dict) and info.get("id")
-        ] if isinstance(hubs, list) else [
-            str(hid) for hid, info in hubs.items()
-            if isinstance(info, dict) and info.get("owned")
-        ]
         calibrator = FlightHistoryCalibrator()
         co2_coeff = calibrator.calibrated_co2_coeff(chosen.get("name"))
         cache_key = (
@@ -914,42 +893,54 @@ class WebDashboard:
         lock = getattr(self, "_screening_lock", None)
         cache = getattr(self, "_screening_cache", None)
         now = time.time()
+        limit_k = max(1, min(100, int(top_k)))
+
+        def _compute_screening(request_k: int) -> dict:
+            registry = RouteRegistry().snapshot()
+            relations = registry.get("current_relations") or registry.get("relations") or []
+            occupied_ids: list[tuple[str, str]] = []
+            occupied_codes: list[tuple[str, str]] = []
+            for entry in relations:
+                if not isinstance(entry, dict):
+                    continue
+                orig = entry.get("origin") if isinstance(entry.get("origin"), dict) else {}
+                dest = entry.get("destination") if isinstance(entry.get("destination"), dict) else {}
+                if orig.get("id") and dest.get("id"):
+                    occupied_ids.append((str(orig["id"]), str(dest["id"])))
+                if orig.get("code") and dest.get("code"):
+                    occupied_codes.append((str(orig["code"]), str(dest["code"])))
+            hubs = HubRegistry().snapshot().get("hubs") or []
+            owned_hub_ids = [
+                str(info["id"]) for info in hubs
+                if isinstance(info, dict) and info.get("id")
+            ] if isinstance(hubs, list) else [
+                str(hid) for hid, info in hubs.items()
+                if isinstance(info, dict) and info.get("owned")
+            ]
+            return screen_native_demand(
+                model=chosen,
+                mode=mode,
+                fuel_price=fuel_price,
+                co2_price=co2_price,
+                load_factor=max(0.5, min(1.0, float(self.bot.load_factor()))),
+                owned_hub_ids=owned_hub_ids or None,
+                occupied_id_pairs=occupied_ids,
+                occupied_code_pairs=occupied_codes,
+                top_k=request_k,
+                optimal_pricing=use_optimal,
+                co2_kg_per_pax_km=co2_coeff,
+            )
+
         if lock is not None and cache is not None:
             with lock:
                 cached = cache.get(cache_key)
                 if cached is not None and 0 <= now - cached[0] <= 300.0:
                     base = cached[1]
-                    limit_k = max(1, min(100, int(top_k)))
                     return {**base, "top_k": list(base.get("top_k") or [])[:limit_k]}
-                full = screen_native_demand(
-                    model=chosen,
-                    mode=mode,
-                    fuel_price=fuel_price,
-                    co2_price=co2_price,
-                    load_factor=max(0.5, min(1.0, float(self.bot.load_factor()))),
-                    owned_hub_ids=owned_hub_ids or None,
-                    occupied_id_pairs=occupied_ids,
-                    occupied_code_pairs=occupied_codes,
-                    top_k=max(25, int(top_k)),
-                    optimal_pricing=use_optimal,
-                    co2_kg_per_pax_km=co2_coeff,
-                )
+                full = _compute_screening(max(25, int(top_k)))
                 cache[cache_key] = (time.time(), full)
-                limit_k = max(1, min(100, int(top_k)))
                 return {**full, "top_k": list(full.get("top_k") or [])[:limit_k]}
-        return screen_native_demand(
-            model=chosen,
-            mode=mode,
-            fuel_price=fuel_price,
-            co2_price=co2_price,
-            load_factor=max(0.5, min(1.0, float(self.bot.load_factor()))),
-            owned_hub_ids=owned_hub_ids or None,
-            occupied_id_pairs=occupied_ids,
-            occupied_code_pairs=occupied_codes,
-            top_k=top_k,
-            optimal_pricing=use_optimal,
-            co2_kg_per_pax_km=co2_coeff,
-        )
+        return _compute_screening(top_k)
 
     def approve_investment_token(self, payload: dict) -> tuple[int, dict]:
         """Validate a one-shot signed approval token, strictly enforcing the active release gate."""
@@ -1075,6 +1066,204 @@ class WebDashboard:
                 **ci,
             })
         return {"status": "ok", "read_only": True, "model": model_name, "recommendations": recs}
+
+    def investment_orders(self) -> dict:
+        """Read-only view of recent G3/investment journal orders, post-delivery plans and model/engine choices."""
+        from airport_catalog import game_code
+        from engine_catalog import EngineCatalogRegistry
+        from investment_journal import InvestmentJournal
+        from post_delivery_routing import PostDeliveryRoutingStore
+
+        profile_id = paths.current().label
+        market = load_market()
+        model_names = {
+            str(m.get("id")): str(m.get("name"))
+            for m in market if isinstance(m, dict) and m.get("id") and m.get("name")
+        }
+        existing = InvestmentJournal.read_existing()
+        intents_raw = list(existing.get("intents") or [])
+        journal_db = paths.current().data / "investment_journal.sqlite3"
+        journal_reader = InvestmentJournal(profile_id=profile_id) if journal_db.is_file() else None
+        orders = []
+        for item in sorted(intents_raw, key=lambda r: float(r.get("updated_at") or 0), reverse=True)[:15]:
+            key = str(item.get("intent_key") or "")
+            baseline = journal_reader.submission_baseline(key) if journal_reader and key else None
+            origin_id = str(item.get("origin_id") or item.get("hub_id") or "")
+            dest_id = str(item.get("destination_id") or "")
+            hub_id = str(item.get("hub_id") or origin_id)
+            model_id = str(item.get("model_id") or "")
+            orders.append({
+                "intent_key": key,
+                "state": item.get("state"),
+                "model_id": model_id,
+                "model_name": model_names.get(model_id) or (f"Modelo #{model_id}" if model_id else "—"),
+                "engine_id": str(item.get("engine_id") or ""),
+                "hub_id": hub_id,
+                "hub_code": game_code(hub_id) or hub_id,
+                "origin_code": game_code(origin_id) or origin_id,
+                "destination_code": game_code(dest_id) or dest_id,
+                "configuration_yjf": item.get("configuration_yjf"),
+                "checkout_cost": item.get("checkout_cost") or item.get("estimated_cost"),
+                "registration": (baseline or {}).get("registration"),
+                "observed_aircraft_id": item.get("observed_aircraft_id"),
+                "isolated_checkout_debit": "observed_checkout_debit_at" in item,
+                "submit_attempts": int(item.get("submit_attempts") or 0),
+                "updated_at": item.get("updated_at"),
+            })
+        awaiting = []
+        for plan in PostDeliveryRoutingStore().awaiting():
+            hub_id = str(plan.get("hub_id") or "")
+            dest_id = str(plan.get("destination_id") or "")
+            model_id = str(plan.get("model_id") or "")
+            awaiting.append({
+                **plan,
+                "hub_code": game_code(hub_id) or hub_id,
+                "destination_code": game_code(dest_id) or dest_id,
+                "model_name": model_names.get(model_id) or f"Modelo #{model_id}",
+            })
+
+        eng_snap = EngineCatalogRegistry().snapshot()
+        engines_by_model: dict[str, list[dict]] = {}
+        for mid, entry in (eng_snap.get("models") or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            variants = []
+            for v in entry.get("variants") or ():
+                if isinstance(v, dict) and v.get("engine_id") and v.get("available") is not False:
+                    variants.append({
+                        "engine_id": str(v["engine_id"]),
+                        "label": str(v.get("label") or f"Motor #{v['engine_id']}"),
+                    })
+            if variants:
+                engines_by_model[str(mid)] = variants
+
+        catalog_models = []
+        for m in sorted(
+            [row for row in market if isinstance(row, dict) and row.get("id") and row.get("name")],
+            key=lambda row: int(row.get("price") or 0),
+            reverse=True,
+        ):
+            mid = str(m["id"])
+            catalog_models.append({
+                "id": mid,
+                "name": str(m["name"]),
+                "price": int(m.get("price") or 0),
+                "capacity": int(m.get("capacity") or 0),
+                "range": int(m.get("range") or 0),
+                "runway": int(m.get("runway") or 0),
+                "engines": engines_by_model.get(mid, []),
+            })
+
+        company_id = getattr(self.bot, "_observation_company_id", None)
+        if not company_id:
+            try:
+                snap_raw = json.loads((paths.current().data / "game_snapshot.json").read_text(encoding="utf-8"))
+                company_id = snap_raw.get("company_id")
+            except (OSError, ValueError):
+                company_id = None
+
+        return {
+            "profile_id": profile_id,
+            "company_id": company_id,
+            "cash_reserve": self.cfg.get_int("settings", "cash_reserve", 100000),
+            "orders": orders,
+            "awaiting_delivery": awaiting,
+            "catalog_models": catalog_models[:60],
+        }
+
+    def assisted_order_prepare(self, payload: dict) -> tuple[int, dict]:
+        """Pure read-only helper: canonicalize a quoted G3 plan and compute its exact approval_key."""
+        from assisted_aircraft_order import AssistedOrderRequest, aircraft_approval_key
+
+        try:
+            model_id = str(payload.get("model_id") or "").strip()
+            engine_id = str(payload.get("engine_id") or "").strip()
+            hub_id = str(payload.get("hub_id") or "").strip()
+            destination_id = str(payload.get("destination_id") or "").strip()
+            delivery_hub_id = str(payload.get("delivery_hub_id") or "").strip()
+            checkout_cost = int(payload["checkout_cost"])
+            estimated_cost = int(payload.get("estimated_cost") or checkout_cost)
+            cab = payload.get("configuration_yjf") or {}
+            config_yjf = {"y": int(cab["y"]), "j": int(cab["j"]), "f": int(cab["f"])}
+        except (KeyError, TypeError, ValueError):
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Dados incompletos para preparar o plano G3."}
+
+        company_id = str(payload.get("company_id") or getattr(self.bot, "_observation_company_id", "") or "").strip()
+        if not company_id:
+            try:
+                snap_raw = json.loads((paths.current().data / "game_snapshot.json").read_text(encoding="utf-8"))
+                company_id = str(snap_raw.get("company_id") or "").strip()
+            except (OSError, ValueError):
+                company_id = ""
+        if not re.fullmatch(r"[1-9][0-9]{0,13}", company_id):
+            return HTTPStatus.CONFLICT, {
+                "ok": False,
+                "message": "ID da companhia ainda não confirmado. Aguarde a leitura do jogo ou faça a cotação primeiro.",
+            }
+
+        import hashlib
+
+        profile_id = paths.current().label
+        reserve = max(0, int(payload.get("reserve") if payload.get("reserve") is not None
+                             else self.cfg.get_int("settings", "cash_reserve", 100000)))
+        snapshot_id = str(payload.get("snapshot_id") or "").strip()
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", snapshot_id):
+            try:
+                snap_raw = json.loads((paths.current().data / "game_snapshot.json").read_text(encoding="utf-8"))
+                cand = str(snap_raw.get("snapshot_id") or "").strip()
+                if re.fullmatch(r"sha256:[0-9a-f]{64}", cand):
+                    snapshot_id = cand
+            except (OSError, ValueError):
+                pass
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", snapshot_id):
+            digest = hashlib.sha256(
+                f"{profile_id}:{company_id}:{model_id}:{hub_id}:{destination_id}:{int(time.time())}".encode("utf-8")
+            ).hexdigest()
+            snapshot_id = f"sha256:{digest}"
+        other_fees = max(0, estimated_cost - checkout_cost)
+        total_investment = checkout_cost + other_fees
+        plan = {
+            "kind": "aircraft",
+            "profile_id": profile_id,
+            "plan_id": f"ui_g3_{model_id}_{hub_id}_{destination_id}_{int(time.time())}",
+            "snapshot_id": snapshot_id,
+            "hub_id": hub_id,
+            "origin_id": hub_id,
+            "destination_id": destination_id,
+            "model_id": model_id,
+            "engine_id": engine_id,
+            "configuration_yjf": config_yjf,
+            "checkout_cost": checkout_cost,
+            "estimated_cost": total_investment,
+            "capital_costs": {
+                "aircraft_cost": checkout_cost,
+                "engine_delta_cost": 0,
+                "hub_cost": 0,
+                "route_fee": 0,
+                "hangar_cost": 0,
+                "other_fees": other_fees,
+                "total_investment": total_investment,
+            },
+        }
+        try:
+            approval_key = aircraft_approval_key(
+                plan,
+                profile_id=profile_id,
+                company_id=company_id,
+                delivery_hub_id=delivery_hub_id,
+                reserve=reserve,
+            )
+            order_payload = {
+                "plan": plan,
+                "company_id": company_id,
+                "delivery_hub_id": delivery_hub_id,
+                "approval_key": approval_key,
+                "reserve": reserve,
+            }
+            AssistedOrderRequest.from_payload(order_payload)
+        except Exception as exc:  # noqa: BLE001
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        return HTTPStatus.OK, {"ok": True, "order_payload": order_payload}
 
     def update_settings(self, payload: dict) -> tuple[bool, str]:
         known_fields = {k for k, _ in ALL_FIELDS}
@@ -1279,6 +1468,8 @@ class WebDashboard:
                     return self._json(dashboard.investment_screening(top_k=top_k, optimal_pricing=opt_flag))
                 if url.path == "/api/investment/calibration":
                     return self._json(dashboard.investment_calibration())
+                if url.path == "/api/investment/orders":
+                    return self._json(dashboard.investment_orders())
                 if url.path == "/api/fleet/replacement-analysis":
                     params = parse_qs(url.query)
                     raw_cost = params.get("hangar_slot_cost", ["181000000"])[0]
@@ -1330,6 +1521,7 @@ class WebDashboard:
                     "/api/admin/game-source-probe", "/api/admin/flight-history-probe",
                     "/api/admin/aircraft-order-preview", "/api/admin/route-observation",
                     "/api/admin/delivery-hub-options", "/api/admin/assisted-aircraft-order",
+                    "/api/admin/assisted-order-prepare",
                 )
                 protected_action = path in (
                     "/api/investment/policy", "/api/investment/stop", "/api/investment/approve",
@@ -1369,6 +1561,8 @@ class WebDashboard:
                         status, report = dashboard.delivery_hub_options(payload)
                     elif path == "/api/admin/assisted-aircraft-order":
                         status, report = dashboard.assisted_aircraft_order(payload)
+                    elif path == "/api/admin/assisted-order-prepare":
+                        status, report = dashboard.assisted_order_prepare(payload)
                     else:
                         status, report = dashboard.aircraft_order_preview(payload)
                     return self._json(report, status)

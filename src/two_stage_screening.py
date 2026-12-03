@@ -115,25 +115,35 @@ def screen_native_demand(
     occ_codes = _occupied_pair_keys(occupied_code_pairs)
     limit_k = max(1, min(100, int(top_k)))
 
-    query = (
-        "SELECT origin_id, destination_id, y, j, f, distance_km, runway_ft, "
-        "event_demand_boosted, observed_at FROM demand "
-        "WHERE distance_km IS NOT NULL AND distance_km >= ? AND distance_km <= ?"
-    )
+    where_clause = "WHERE distance_km IS NOT NULL AND distance_km >= ? AND distance_km <= ?"
     params: list[Any] = [float(min_distance_km), float(max_range)]
     if min_runway > 0:
-        query += " AND (runway_ft IS NULL OR runway_ft >= ?)"
+        where_clause += " AND (runway_ft IS NULL OR runway_ft >= ?)"
         params.append(min_runway)
     if exclude_event_boosted:
-        query += " AND (event_demand_boosted IS NULL OR event_demand_boosted = 0)"
+        where_clause += " AND (event_demand_boosted IS NULL OR event_demand_boosted = 0)"
     if hub_filter:
         placeholders = ",".join("?" for _ in hub_filter)
-        query += f" AND origin_id IN ({placeholders})"
+        where_clause += f" AND origin_id IN ({placeholders})"
         params.extend(hub_filter)
+
+    base_select = (
+        "SELECT origin_id, destination_id, y, j, f, distance_km, runway_ft, "
+        f"event_demand_boosted, observed_at FROM demand {where_clause}"
+    )
 
     scanned = 0
     feasible = 0
     ranked: list[dict[str, Any]] = []
+    model_dict = dict(model)
+    code_cache: dict[str, str] = {}
+
+    def _code(airport_id: str) -> str:
+        cached = code_cache.get(airport_id)
+        if cached is None:
+            cached = (game_code(airport_id) or airport_id).upper()
+            code_cache[airport_id] = cached
+        return cached
 
     with closing(sqlite3.connect(store.path, timeout=5)) as db:
         has_table = db.execute(
@@ -149,20 +159,34 @@ def screen_native_demand(
                 "model_name": model.get("name"),
                 "optimal_pricing": bool(optimal_pricing),
             }
-        cursor = db.execute(query, params)
+        total_matching = int(db.execute(f"SELECT COUNT(*) FROM demand {where_clause}", params).fetchone()[0])
+        pool_limit = max(3000, limit_k * 50)
+        if total_matching > pool_limit:
+            query = f"{base_select} ORDER BY (f * 12 + j * 4 + y) DESC LIMIT ?"
+            cursor = db.execute(query, [*params, pool_limit])
+            scanned = total_matching
+        else:
+            cursor = db.execute(base_select, params)
+            scanned = total_matching
         for origin_id, dest_id, y, j, f, dist_km, runway_ft, boosted, observed_at in cursor:
-            scanned += 1
             if origin_id == dest_id:
                 continue
-            if _is_occupied(origin_id, dest_id, occ_ids, occ_codes):
+            id_pair = (origin_id, dest_id) if origin_id < dest_id else (dest_id, origin_id)
+            if id_pair in occ_ids:
                 continue
+            o_code = _code(origin_id)
+            d_code = _code(dest_id)
+            if occ_codes:
+                code_pair = (o_code, d_code) if o_code < d_code else (d_code, o_code)
+                if code_pair in occ_codes:
+                    continue
             feasible += 1
             cand = _ScreeningCandidate(float(dist_km), int(y), int(j), int(f))
             fares = mode_fares(mode, float(dist_km), optimal=optimal_pricing)
             econ = estimate_route(
                 cand,
                 seats=capacity,
-                model=dict(model),
+                model=model_dict,
                 mode=mode,
                 load_factor=load_factor,
                 fuel_price=fuel_price,
@@ -175,9 +199,9 @@ def screen_native_demand(
                 continue
             ranked.append({
                 "origin_id": origin_id,
-                "origin_code": game_code(origin_id) or origin_id,
+                "origin_code": o_code,
                 "destination_id": dest_id,
-                "destination_code": game_code(dest_id) or dest_id,
+                "destination_code": d_code,
                 "distance_km": int(round(float(dist_km))),
                 "runway_ft": int(runway_ft) if runway_ft is not None else None,
                 "daily_demand": {"y": int(y), "j": int(j), "f": int(f)},

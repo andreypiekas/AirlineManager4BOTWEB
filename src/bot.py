@@ -150,6 +150,7 @@ class Stats:
 class Bot:
     _observation_only = False
     _wait_for_login = False
+    _RESEARCH_INTERVAL_SECONDS = 600.0
 
     def __init__(self, config: AppConfig, *, observation_only: bool = False, wait_for_login: bool = False):
         if wait_for_login and not observation_only:
@@ -162,6 +163,7 @@ class Bot:
         self.state = BotState.IDLE
         self.last_error: Optional[str] = None
         self.next_cycle_at: Optional[float] = None
+        self._last_research_at: float = 0.0
 
         self._stats = Stats()
         self._stats_lock = threading.Lock()
@@ -803,12 +805,6 @@ class Bot:
 
             self._guard(lambda: reconcile_submitted_aircraft(self), "conciliar pedidos de aeronave enviados")
         opt = lambda key: self.config.get_bool("options", key)  # noqa: E731
-        if opt("collect_market_observations"):
-            from game_observations import collect_hub_market_prices
-
-            self._guard(lambda: collect_hub_market_prices(
-                self, per_cycle=max(1, min(10, self.config.get_int("settings", "hub_prices_per_cycle", 3)))),
-                "coletar preços de compra de hubs")
         log.info("Verificando a companhia aérea ...%s", " [SIMULAÇÃO: nenhuma compra ou planejamento é executado]" if self.dry_run else "")
         self._next_event = None
         self._guard(self._check_tutorial, "verificar o tutorial")
@@ -832,34 +828,8 @@ class Bot:
         # duplicates can be addressed only while an aircraft is at a base.
         # The registry is also updated when automatic buying and routing are off.
         self._guard(lambda: manage_fleet(self), "auditar rotas e gerenciar a frota")
-        if opt("collect_market_observations"):
-            from game_observations import (collect_external_hub_demand, collect_external_route_details,
-                                           collect_owned_hub_demand,
-                                           collect_owned_route_details)
-
-            self._guard(lambda: collect_owned_hub_demand(self), "coletar demanda dos hubs")
-            if self.config.get_bool("investment", "planning_enabled"):
-                from owned_delivery_coverage import collect_owned_delivery_coverage
-
-                self._guard(lambda: collect_owned_delivery_coverage(self), "conferir cobertura dos hubs de entrega")
-                self._guard(lambda: collect_owned_route_details(self), "coletar detalhes das rotas")
-                self._guard(lambda: collect_external_hub_demand(self), "coletar demanda de hubs externos")
-                self._guard(lambda: collect_external_route_details(self), "coletar detalhes de rotas externas")
-        if opt("collect_engine_catalog"):
-            from game_observations import collect_aircraft_engine_catalog
-
-            self._guard(lambda: collect_aircraft_engine_catalog(
-                self, per_cycle=max(1, min(10, self.config.get_int("settings", "engine_models_per_cycle", 2)))),
-                "pesquisar motores de aeronaves")
-        if opt("collect_market_observations") or opt("collect_engine_catalog"):
-            if opt("collect_market_observations") and self.config.get_bool("investment", "planning_enabled"):
-                from game_observations import collect_hub_stopovers
-
-                self._guard(lambda: collect_hub_stopovers(self), "pesquisar escalas e pistas por trecho")
-            from owned_hub_research_ingestion import ingest_owned_hub_research_inputs
-
-            self._guard(ingest_owned_hub_research_inputs,
-                        "consolidar pesquisas pendentes de hubs e aeronaves")
+        # Operational core (departures + fuel/CO2) always runs BEFORE background expansion research
+        # so landed aircraft depart immediately and fuel/CO2 windows are never missed.
         if opt("auto_depart"):
             self._guard(self._depart_all, "decolar aeronaves")
         else:
@@ -878,6 +848,46 @@ class Bot:
             self._guard(self._check_market, "verificar o mercado de combustível / CO₂")
         if opt("auto_checklist"):
             self._guard(lambda: check_checklist(self), "verificar a lista de tarefas")
+        # Throttle heavy Selenium background research collectors to at most once every 10 min
+        # (well inside the 15-min MAX_AGE freshness window), keeping frequent landing cycles fast.
+        now_monotonic = time.monotonic()
+        raw_last = getattr(self, "_last_research_at", 0.0)
+        last_research = float(raw_last) if isinstance(raw_last, (int, float)) else 0.0
+        raw_interval = getattr(self, "_RESEARCH_INTERVAL_SECONDS", 600.0)
+        research_interval = float(raw_interval) if isinstance(raw_interval, (int, float)) else 600.0
+        research_due = last_research <= 0.0 or (now_monotonic - last_research) >= research_interval
+        if research_due and (opt("collect_market_observations") or opt("collect_engine_catalog")):
+            self._last_research_at = now_monotonic
+            if opt("collect_market_observations"):
+                from game_observations import (collect_external_hub_demand, collect_external_route_details,
+                                               collect_hub_market_prices, collect_owned_hub_demand,
+                                               collect_owned_route_details)
+
+                self._guard(lambda: collect_hub_market_prices(
+                    self, per_cycle=max(1, min(10, self.config.get_int("settings", "hub_prices_per_cycle", 3)))),
+                    "coletar preços de compra de hubs")
+                self._guard(lambda: collect_owned_hub_demand(self), "coletar demanda dos hubs")
+                if self.config.get_bool("investment", "planning_enabled"):
+                    from owned_delivery_coverage import collect_owned_delivery_coverage
+
+                    self._guard(lambda: collect_owned_delivery_coverage(self), "conferir cobertura dos hubs de entrega")
+                    self._guard(lambda: collect_owned_route_details(self), "coletar detalhes das rotas")
+                    self._guard(lambda: collect_external_hub_demand(self), "coletar demanda de hubs externos")
+                    self._guard(lambda: collect_external_route_details(self), "coletar detalhes de rotas externas")
+            if opt("collect_engine_catalog"):
+                from game_observations import collect_aircraft_engine_catalog
+
+                self._guard(lambda: collect_aircraft_engine_catalog(
+                    self, per_cycle=max(1, min(10, self.config.get_int("settings", "engine_models_per_cycle", 2)))),
+                    "pesquisar motores de aeronaves")
+            if opt("collect_market_observations") and self.config.get_bool("investment", "planning_enabled"):
+                from game_observations import collect_hub_stopovers
+
+                self._guard(lambda: collect_hub_stopovers(self), "pesquisar escalas e pistas por trecho")
+            from owned_hub_research_ingestion import ingest_owned_hub_research_inputs
+
+            self._guard(ingest_owned_hub_research_inputs,
+                        "consolidar pesquisas pendentes de hubs e aeronaves")
         if self.config.get_bool("investment", "planning_enabled"):
             from planning_cycle import capture_and_plan
             from finance_observations import collect_finance_observations

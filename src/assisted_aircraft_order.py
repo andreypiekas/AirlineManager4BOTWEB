@@ -17,12 +17,14 @@ from uuid import uuid4
 
 import paths
 from aircraft_order_preview import AircraftPreviewRequest, _prepared_aircraft_order
+from airport_catalog import game_code
 from finance_observations import read_checkout_ledger
 from fleet_commitment_observations import MAX_WINDOW, read_parked_ids, read_pilot_pending
 from investment_journal import InvestmentJournal, _intent_key, _validated_plan
 from investment_policy import InvestmentPolicy
 from investment_preflight import validate_aircraft_preflight
 from maintenance_ledger import MaintenanceLedger
+from notify import esc
 from post_delivery_routing import PostDeliveryRoutingStore
 from route_stopover import parked_seat_layout, parked_specs
 
@@ -284,6 +286,76 @@ class AssistedAircraftOrder:
             return self._resolve(key, "UNKNOWN")
 
 
+def _resolve_model_label(model_id: str) -> str:
+    """Resolve a human-readable aircraft model name from market.json when available."""
+    try:
+        raw = json.loads((paths.current().data / "market.json").read_text(encoding="utf-8"))
+        for row in raw.get("models") or ():
+            if isinstance(row, dict) and str(row.get("id") or "") == str(model_id) and row.get("name"):
+                return str(row["name"])
+    except (OSError, ValueError, TypeError):
+        pass
+    return f"Modelo #{model_id}"
+
+
+def _notify_aircraft_purchase(
+    bot,
+    *,
+    plan: Mapping,
+    registration: str | None = None,
+    aircraft_id: str | None = None,
+    isolated_debit: bool | None = None,
+    state: str = "",
+    delivery_confirmed: bool = False,
+) -> bool:
+    """Send a PT-BR Telegram alert under category='aircraft' without ever failing the caller."""
+    notify_fn = getattr(bot, "notify", None)
+    if not callable(notify_fn):
+        return False
+    try:
+        model_label = _resolve_model_label(str(plan.get("model_id") or ""))
+        hub_id = str(plan.get("hub_id") or "")
+        origin_id = str(plan.get("origin_id") or hub_id)
+        dest_id = str(plan.get("destination_id") or "")
+        hub_code = game_code(hub_id) or hub_id
+        origin_code = game_code(origin_id) or origin_id
+        dest_code = game_code(dest_id) or dest_id
+        cabin = plan.get("configuration_yjf") if isinstance(plan.get("configuration_yjf"), Mapping) else {}
+        cabin_txt = (
+            f"{int(cabin.get('y', 0))}Y / {int(cabin.get('j', 0))}J / {int(cabin.get('f', 0))}F"
+            if cabin else "padrão"
+        )
+        cost = plan.get("checkout_cost") if plan.get("checkout_cost") is not None else plan.get("estimated_cost")
+        cost_txt = f"US$ {int(cost):,}".replace(",", ".") if isinstance(cost, (int, float)) else "n/d"
+        if delivery_confirmed:
+            title = "✅ <b>Aeronave entregue e confirmada no hub</b>"
+            status_line = "Entrega confirmada no hub com cabine validada."
+        elif state == "CONFIRMED":
+            title = "✅ <b>Aeronave comprada e confirmada</b>"
+            status_line = "Compra e recibo confirmados no jogo."
+        elif isolated_debit is True:
+            title = "🛒 <b>Aeronave encomendada</b>"
+            status_line = "Débito confirmado no extrato; aguardando entrega no hub."
+        else:
+            title = "🛒 <b>Aeronave encomendada</b>"
+            status_line = "Pedido enviado ao jogo; aguardando conciliação e entrega."
+        details = [f"<b>{esc(model_label)}</b>"]
+        if registration:
+            details.append(f"Matrícula: <code>{esc(registration)}</code>")
+        if aircraft_id:
+            details.append(f"ID: <code>{esc(aircraft_id)}</code>")
+        lines = [
+            title,
+            " | ".join(details),
+            f"Hub: <b>{esc(hub_code)}</b> | Rota planejada: <b>{esc(origin_code)} → {esc(dest_code)}</b>",
+            f"Cabine: {esc(cabin_txt)} | Custo: <b>{esc(cost_txt)}</b>",
+            esc(status_line),
+        ]
+        return bool(notify_fn("\n".join(lines), category="aircraft"))
+    except Exception:  # noqa: BLE001 - notification must never interfere with order state
+        return False
+
+
 def reconcile_submitted_aircraft(bot) -> None:
     """Recover a real submission on the worker without issuing another order."""
     pending = InvestmentJournal.read_existing()["intents"]
@@ -299,7 +371,20 @@ def reconcile_submitted_aircraft(bot) -> None:
     for intent in candidates:
         if bot.stopping:
             break
-        executor.reconcile(intent["intent_key"])
+        prior_state = intent["state"]
+        outcome = executor.reconcile(intent["intent_key"])
+        if prior_state != "CONFIRMED" and outcome.get("state") == "CONFIRMED":
+            updated = journal.get(intent["intent_key"]) or intent
+            baseline = journal.submission_baseline(intent["intent_key"]) or {}
+            _notify_aircraft_purchase(
+                bot,
+                plan=updated,
+                registration=baseline.get("registration"),
+                aircraft_id=updated.get("observed_aircraft_id"),
+                isolated_debit=True,
+                state="CONFIRMED",
+                delivery_confirmed=True,
+            )
 
 
 _GAME_ID_RE = re.compile(r"^[1-9][0-9]{0,13}$")
@@ -444,4 +529,12 @@ def execute_assisted_g3_on_worker(bot, order_request: AssistedOrderRequest) -> d
             result["post_delivery_registered"] = True
         except Exception:  # noqa: BLE001 - never lose purchase result on auxiliary file error
             result["post_delivery_registered"] = False
+        result["telegram_notified"] = _notify_aircraft_purchase(
+            bot,
+            plan=plan,
+            registration=(baseline or {}).get("registration"),
+            aircraft_id=result.get("observed_aircraft_id") or (stored or {}).get("observed_aircraft_id"),
+            isolated_debit=result.get("isolated_checkout_debit"),
+            state=str(result.get("state") or ""),
+        )
     return result

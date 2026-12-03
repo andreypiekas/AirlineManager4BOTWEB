@@ -1,5 +1,23 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Avisos Telegram na compra, aceleração do bot, Parâmetros organizados e Central de Compra (`melhorias120-ui-fast2-arm64`)
+
+- **Avisos no Telegram ao comprar aeronaves:**
+  - `src/assisted_aircraft_order.py`: adicionado `_notify_aircraft_purchase()` enviando alerta PT-BR (`category="aircraft"`) com modelo, matrícula, hub, rota planejada, cabine `Y/J/F`, custo e confirmação de débito/entrega tanto em `execute_assisted_g3_on_worker()` quanto na transição para `CONFIRMED` em `reconcile_submitted_aircraft()`.
+  - Ativado `options.telegram_aircraft = on` no Raspberry Pi (mantendo `telegram = on` e compras autônomas/legadas desligadas).
+- **Otimizações de velocidade medidas em produção no Raspberry Pi 4:**
+  - `src/stopover_research.py` e `src/game_observations.py`: criado `select_next_subject()` (seleção hub-first com `bisect_left`, regex pré-compilada e teto `budget_seconds=25.0`), eliminando o loop cartesiano de ~3,94 milhões de iterações por ciclo — tempo de seleção caiu de **~283 s para 0,211 s** (~1.340× mais rápido).
+  - `src/bot.py`: reordenado `_cycle()` para executar `_depart_all` e `_check_market` imediatamente após `manage_fleet` (antes da pesquisa em segundo plano) e aplicado throttle de 10 min (`_RESEARCH_INTERVAL_SECONDS=600.0`) aos coletores pesados de pesquisa Selenium.
+  - `src/two_stage_screening.py` e `src/web.py`: pré-ranking SQL na triagem nativa + consulta ao cache TTL de 300 s antes de `RouteRegistry().snapshot()`, derrubando respostas em cache de `/api/investment/screening` de **9,89 s para 0,010 s** no Raspberry Pi.
+- **Refino de UI, Parâmetros organizados e Nova Central de Compra de Aeronaves:**
+  - `assets/web/index.html`, `assets/web/css/cockpit120.css`, `assets/web/js/cockpit120.js` e `src/web.py`:
+    - Nova seção **`06/ Compra de Aeronaves`** (`#purchaseView`) com 4 KPIs no topo (Caixa Livre, Hangar PAX, Política e toggle 1-clique do Telegram), configuração simplificada (3 cards de modo, campos essenciais, ajustes avançados recolhidos), assistente G3 em 3 passos (1. Selecionar rota Top-10 e cabine → 2. Validar/cotar no jogo somente leitura → 3. Confirmar e comprar 1 unidade) e tabela de pedidos recentes (`GET /api/investment/orders`, `POST /api/admin/assisted-order-prepare`).
+    - Aba **Parâmetros** reorganizada automaticamente em cards temáticos por aba com barra de busca instantânea, descrições inline visíveis, botão `💾 Salvar agora` no banner de pendências e atalho direto para a Central de Compra na aba Aeronaves.
+    - Indicador em tempo real da etapa atual do worker (`#workerStep`) na barra lateral e atalho `Cotar G3` no Cockpit 120%.
+- **Validação local e ao vivo no Raspberry Pi (`airlinemanager4botweb:melhorias120-ui-fast2-arm64`):**
+  - `node --check assets/web/js/cockpit120.js`, `ruff check`, `compileall`, **117 testes direcionados aprovados** e smoke test local do servidor web (HTTP 200 em 6 rotas).
+  - Contêiner `airlinemanager4botweb-am4bot-1` atualizado (`healthy`, 0 reinícios, SHA-256 conferido em todos os 9 arquivos), HTTP `403` sem token, HTTP `200` em todas as rotas (`SCREENING` em cache `0,010 s`, `ORDERS` `0,110 s`, `PP-282` exibido em entrega com débito confirmado).
+
 ## 2026-12-03 — Execução bem-sucedida do Piloto G3 (1 A380-800 assistido: `PP-282`, Dubai → Kunming)
 
 - **Ponte de execução assistida G3 implementada e testada (77 passed, Ruff limpo):**

@@ -515,3 +515,184 @@ def test_web_cockpit120_endpoints_and_static_assets(isolated_profile):
         assert exc.value.code == 409
     finally:
         dash.stop()
+
+
+def test_aircraft_purchase_telegram_notification(isolated_profile):
+    from assisted_aircraft_order import _notify_aircraft_purchase
+
+    (isolated_profile.data / "market.json").write_text(json.dumps({
+        "models": [{"id": "2", "name": "A380-800"}]
+    }), encoding="utf-8")
+    sent: list[tuple[str, str | None]] = []
+
+    class FakeBot:
+        def notify(self, text: str, silent: bool = False, *, category: str | None = None) -> bool:
+            sent.append((text, category))
+            return True
+
+    plan = {
+        "model_id": "2",
+        "hub_id": "2499",
+        "origin_id": "2499",
+        "destination_id": "3939",
+        "configuration_yjf": {"y": 159, "j": 102, "f": 79},
+        "checkout_cost": 216_929_503,
+    }
+    assert _notify_aircraft_purchase(
+        FakeBot(), plan=plan, registration="PP-282", isolated_debit=True, state="UNKNOWN",
+    ) is True
+    assert len(sent) == 1
+    msg, cat = sent[0]
+    assert cat == "aircraft"
+    assert "A380-800" in msg and "PP-282" in msg and "DXB" in msg and "KMG" in msg
+    assert "159Y / 102J / 79F" in msg and "216.929.503" in msg
+    assert "Débito confirmado" in msg
+
+    assert _notify_aircraft_purchase(
+        FakeBot(), plan=plan, registration="PP-282", aircraft_id="999",
+        isolated_debit=True, state="CONFIRMED", delivery_confirmed=True,
+    ) is True
+    assert "Aeronave entregue e confirmada no hub" in sent[1][0]
+    assert sent[1][1] == "aircraft"
+
+    # Bots without notify() must safely return False
+    assert _notify_aircraft_purchase(object(), plan=plan) is False
+
+
+def test_stopover_select_next_subject_matches_reserve_and_respects_budget(tmp_path):
+    from types import SimpleNamespace
+    import stopover_research as research
+
+    now = 1_800_000_000.0
+    reg_fast = research.StopoverResearchRegistry(tmp_path / "fast.json")
+    reg_ref = research.StopoverResearchRegistry(tmp_path / "ref.json")
+    samples = [
+        {"source": "game_route_search", "origin_id": "2891", "destination_id": "1440",
+         "distance_km": 17000, "observed_at": now, "destination_runway_ft": 12000},
+        {"source": "game_route_search", "origin_id": "2499", "destination_id": "3939",
+         "distance_km": 4760, "observed_at": now, "destination_runway_ft": 14000},
+    ]
+    options = [
+        ({"id": "11"}, {"engine_id": "9", "engine_available": True,
+                        "engine_detail": {"model_identity_verified": True, "observed_at": now,
+                                          "metrics": {"range_km": 14500, "required_runway_ft": 5500}}}),
+        ({"id": "11"}, {"engine_id": "10", "engine_available": True,
+                        "engine_detail": {"model_identity_verified": True, "observed_at": now,
+                                          "metrics": {"range_km": 3500, "required_runway_ft": 5500}}}),
+    ]
+    # Run 4 consecutive rotations and verify fast hub-first selector matches full scan bit-for-bit
+    for step in range(4):
+        t = now + step
+        fast_candidates = research.select_next_subject(reg_fast, samples, options, t)
+        ref_candidates = [
+            (subj, s) for s in samples for m, v in options
+            if (subj := research.subject_for(s, m, v, t)) is not None
+        ]
+        res_fast = reg_fast.reserve(fast_candidates, t)
+        res_ref = reg_ref.reserve(ref_candidates, t)
+        assert res_fast == res_ref
+
+    # Budget cap immediately stops slow stopover reads without hanging
+    bot = SimpleNamespace(js=lambda *args: {"direct": 17000, "candidates": [{"id": "2601", "first": 14000, "second": 3500}]})
+    reg_budget = research.StopoverResearchRegistry(tmp_path / "budget.json")
+    subj = research.subject_for(samples[0], options[0][0], options[0][1], now)
+    assert research.collect_stopover(bot, reg_budget, [(subj, samples[0])], budget_seconds=1e-9) == 0
+
+
+def test_bot_cycle_prioritizes_departures_and_throttles_heavy_research():
+    executed: list[str] = []
+
+    class FakeCfg:
+        def get_bool(self, section, key, default=False):
+            return key in {
+                "auto_depart", "autobuy_fuel", "collect_market_observations",
+                "collect_engine_catalog", "planning_enabled",
+            }
+
+        def get(self, *args, **kwargs):
+            return ""
+
+        def get_int(self, section, key, default=0):
+            return default
+
+    class FakeBot:
+        dry_run = True
+        _observation_only = False
+        _language_checked = True
+        _last_research_at = 0.0
+        _RESEARCH_INTERVAL_SECONDS = 600.0
+        config = FakeCfg()
+
+        def _ensure_session(self):
+            pass
+
+        def _guard(self, func, what):
+            executed.append(what)
+
+        def __getattr__(self, _):
+            return lambda *args, **kwargs: None
+
+    fake = FakeBot()
+    Bot._cycle(fake)
+    assert executed.index("decolar aeronaves") < executed.index("coletar demanda dos hubs")
+    assert executed.index("verificar o mercado de combustível / CO₂") < executed.index("coletar demanda dos hubs")
+    assert "pesquisar escalas e pistas por trecho" in executed
+
+    # Immediate second cycle must skip heavy Selenium research collectors while still departing
+    executed.clear()
+    Bot._cycle(fake)
+    assert "decolar aeronaves" in executed
+    assert "coletar demanda dos hubs" not in executed
+    assert "pesquisar escalas e pistas por trecho" not in executed
+
+
+def test_web_investment_orders_and_assisted_order_prepare(isolated_profile):
+    (isolated_profile.data / "market.json").write_text(json.dumps({"models": [
+        {"id": "2", "name": "A380-800", "price": 215629503, "capacity": 600, "speed": 1020, "fuel": 19.62, "range": 14500, "runway": 9680},
+    ]}), encoding="utf-8")
+    (isolated_profile.data / "game_snapshot.json").write_text(json.dumps({
+        "company_id": "123456",
+    }), encoding="utf-8")
+    isolated_profile.secrets.write_text("[web]\ntoken = tok12345\n", encoding="utf-8")
+    cfg = AppConfig()
+    cfg.set("web", "host", "127.0.0.1")
+    cfg.set("web", "port", "0")
+    bot = Bot(cfg)
+    dash = WebDashboard(bot, cfg, LogBuffer())
+    dash.start()
+    try:
+        port = dash.server.server_port
+        base = f"http://127.0.0.1:{port}"
+        headers = {"X-Token": "tok12345", "X-AM4": "1", "Content-Type": "application/json"}
+
+        req = urllib.request.Request(base + "/api/investment/orders", headers=headers)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            orders = json.loads(resp.read().decode("utf-8"))
+        assert orders["company_id"] == "123456"
+        assert orders["catalog_models"][0]["id"] == "2"
+
+        prep_req = urllib.request.Request(
+            base + "/api/admin/assisted-order-prepare",
+            data=json.dumps({
+                "model_id": "2",
+                "engine_id": "7",
+                "hub_id": "2499",
+                "destination_id": "3939",
+                "delivery_hub_id": "24154254",
+                "configuration_yjf": {"y": 159, "j": 102, "f": 79},
+                "checkout_cost": 216929503,
+            }).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(prep_req, timeout=5) as resp:
+            assert resp.status == 200
+            prep = json.loads(resp.read().decode("utf-8"))
+        assert prep["ok"] is True
+        order_payload = prep["order_payload"]
+        assert len(order_payload["approval_key"]) == 64
+        assert order_payload["delivery_hub_id"] == "24154254"
+        assert order_payload["plan"]["checkout_cost"] == 216929503
+    finally:
+        dash.stop()

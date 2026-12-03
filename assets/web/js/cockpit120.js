@@ -1,4 +1,4 @@
-/* AM/04 Cockpit 120% — collapsible Hubs menus + progressive live telemetry */
+/* AM/04 Cockpit 120%, Organized Parameters & Intuitive Aircraft Purchase Control */
 (function () {
   "use strict";
 
@@ -23,12 +23,1116 @@
     return fmtUsd(value);
   }
 
-  async function fetchJson(url) {
-    const res = await fetch(url, { headers: { "X-AM4": "1" }, credentials: "same-origin" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    return res.json();
+  async function fetchJson(url, opts) {
+    const init = Object.assign({ headers: { "X-AM4": "1" }, credentials: "same-origin" }, opts || {});
+    init.headers = Object.assign({ "X-AM4": "1" }, (opts && opts.headers) || {});
+    const res = await fetch(url, init);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error)) || ("HTTP " + res.status);
+      const err = new Error(msg);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
   }
 
+  function postJson(url, body) {
+    return fetchJson(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-AM4": "1" },
+      body: JSON.stringify(body || {}),
+    });
+  }
+
+  // Shared prefill handoff so Cockpit 120% "Cotar" jumps straight into #purchase pre-filled
+  let pendingRoutePrefill = null;
+  let purchasePrefillCallback = null;
+
+  function jumpToPurchaseWithRoute(row) {
+    pendingRoutePrefill = row;
+    location.hash = "#purchase";
+    if (typeof purchasePrefillCallback === "function") {
+      purchasePrefillCallback(row);
+    }
+  }
+
+  // =========================================================================
+  // 1. ORGANIZED PARAMETERS (#settingsView)
+  // =========================================================================
+  const PARAM_GROUPS = {
+    Mercado: [
+      {
+        title: "⛽ Combustível & CO₂",
+        sub: "Preços-alvo e limites por compra",
+        keys: ["fuel_price_good", "co2_price_good", "fuel_quantity_buy", "co2_quantity_buy", "market_max_spend_pct"],
+      },
+      {
+        title: "📊 Estoque & Compra Inteligente",
+        sub: "Histórico de preços e reserva de tanques",
+        keys: ["smart_buy", "min_stock_pct", "stock_days", "buy_percentile", "excellent_percentile", "history_days"],
+      },
+      {
+        title: "⏱️ Ritmo dos Ciclos",
+        sub: "Intervalo entre verificações do bot",
+        wide: true,
+        keys: ["cycle_min_minutes", "cycle_max_minutes"],
+      },
+    ],
+    Frota: [
+      {
+        title: "🔧 Manutenção & Oficina",
+        sub: "Reparos, A-checks, assentos e melhorias",
+        keys: ["auto_repair", "auto_check", "repair_wear_pct", "check_hours_min", "auto_seats", "auto_mods", "seats_max_payback"],
+      },
+      {
+        title: "🛫 Rotas, Duplicidades & Tarifas",
+        sub: "Criação automática, preços e controle de rotas repetidas",
+        keys: [
+          "auto_route", "optimal_ticket_pricing", "analyze_duplicate_routes",
+          "allow_duplicate_routes", "reroute_duplicates", "route_max_distance",
+          "route_max_distance_big", "route_min_runway", "route_min_profit_gain_pct",
+        ],
+      },
+      {
+        title: "🏢 Hangar & Caixa Operacional",
+        sub: "Vagas livres, reserva mínima e ritmo por ciclo",
+        wide: true,
+        keys: ["auto_hangar", "hangar_min_free", "cash_reserve", "fleet_actions_per_cycle"],
+      },
+    ],
+    Aeronaves: [
+      {
+        title: "🎯 Estratégia & Modelo (Fluxo Legado)",
+        sub: "Modelo-alvo e compras intermediárias do modo legado",
+        keys: ["save_for_goal", "goal_invest", "purchase_strategy", "goal_model", "aircraft_model", "aircraft_max_price"],
+      },
+      {
+        title: "⚙️ Motorização & Catálogo",
+        sub: "Escolha do motor e coleta somente leitura",
+        keys: ["engine_strategy", "engine_name", "collect_engine_catalog", "engine_models_per_cycle"],
+      },
+      {
+        title: "⚠️ Compra Legada Automática",
+        sub: "Mantenha desligada ao usar a nova Central de Compra (G3)",
+        wide: true,
+        keys: ["autobuy_aircraft"],
+      },
+    ],
+    Opções: [
+      {
+        title: "🛫 Decolagens & Proteção de Rotas",
+        sub: "Controle de despacho e bloqueio de duplicidades",
+        keys: ["auto_depart", "block_duplicate_departures", "selective_depart", "experimental_id_batch_depart"],
+      },
+      {
+        title: "⛽ Abastecimento, Marketing & Tarefas",
+        sub: "Compras operacionais e campanhas de reputação",
+        keys: [
+          "autobuy_fuel", "autobuy_co2", "auto_marketing", "marketing_eco",
+          "marketing_sync_waves", "marketing_campaign", "marketing_hours", "auto_checklist",
+        ],
+      },
+      {
+        title: "🖥️ Sistema, Navegador & Simulação",
+        sub: "Execução, sessão do Chrome e sincronização de saldo",
+        wide: true,
+        keys: ["dry_run", "start_on_launch", "keep_session", "headless", "auto_restart", "cash_sync_seconds"],
+      },
+    ],
+    Telegram: [
+      {
+        title: "🔔 Controle Geral & Resumo",
+        sub: "Chave principal, erros, status e resumo diário",
+        keys: ["telegram", "telegram_errors", "telegram_status", "telegram_daily", "summary_hour"],
+      },
+      {
+        title: "🛒 Compras & Investimentos",
+        sub: "Aeronaves compradas, hangar e relatórios de expansão",
+        highlightKeys: ["telegram_aircraft"],
+        keys: [
+          "telegram_aircraft", "telegram_hangar", "telegram_expansion",
+          "telegram_investment_daily", "telegram_investment_events",
+        ],
+      },
+      {
+        title: "🛫 Operação Diária",
+        sub: "Decolagens, combustível, CO₂, manutenção e oficina",
+        wide: true,
+        keys: [
+          "telegram_departures", "telegram_fuel", "telegram_co2", "telegram_routes",
+          "telegram_maintenance", "telegram_workshop", "telegram_marketing",
+          "telegram_checklist", "telegram_simulation",
+        ],
+      },
+    ],
+  };
+
+  function getActiveSettingsTabKey() {
+    const active = document.querySelector("#tabs button.on");
+    if (!active) return "";
+    const txt = (active.textContent || "").trim();
+    if (txt.includes("Mercado") || txt.includes("Market")) return "Mercado";
+    if (txt.includes("Frota") || txt.includes("Fleet")) return "Frota";
+    if (txt.includes("Aeronaves") || txt.includes("Aircraft")) return "Aeronaves";
+    if (txt.includes("Opções") || txt.includes("Options")) return "Opções";
+    if (txt.includes("Telegram")) return "Telegram";
+    return "";
+  }
+
+  function extractRowKey(row) {
+    const inp = row.querySelector("input, select");
+    if (inp && inp.id && inp.id.startsWith("f_")) return inp.id.slice(2);
+    const lab = row.querySelector("label[for]");
+    if (lab && lab.htmlFor && lab.htmlFor.startsWith("f_")) return lab.htmlFor.slice(2);
+    return "";
+  }
+
+  function enhanceSettingsView() {
+    const settingsCard = document.getElementById("parameters");
+    const panel = document.getElementById("panel");
+    const saveBanner = document.getElementById("saveBanner");
+    if (!settingsCard || !panel) return;
+
+    // Add quick filter toolbar above #panel once
+    let toolbar = document.getElementById("c120ParamsToolbar");
+    let searchInput = null;
+    let countLabel = null;
+    if (!toolbar) {
+      toolbar = el("div", "c120-params-toolbar");
+      toolbar.id = "c120ParamsToolbar";
+      searchInput = el("input", "c120-params-search");
+      searchInput.type = "search";
+      searchInput.placeholder = "🔍 Filtrar parâmetros nesta aba (ex.: combustível, hangar, telegram)...";
+      searchInput.setAttribute("aria-label", "Filtrar parâmetros");
+      countLabel = el("span", "c120-params-count", "");
+      toolbar.appendChild(searchInput);
+      toolbar.appendChild(countLabel);
+      panel.insertAdjacentElement("beforebegin", toolbar);
+
+      searchInput.addEventListener("input", () => applySettingsFilter(panel, searchInput.value, countLabel));
+    } else {
+      searchInput = toolbar.querySelector("input");
+      countLabel = toolbar.querySelector(".c120-params-count");
+    }
+
+    // Add quick Save button inside saveBanner so user doesn't have to scroll down
+    if (saveBanner && !document.getElementById("c120QuickSaveBtn")) {
+      const quickSave = el("button", "c120-btn c120-btn-primary c120-quick-save", "💾 Salvar agora");
+      quickSave.type = "button";
+      quickSave.id = "c120QuickSaveBtn";
+      quickSave.hidden = true;
+      quickSave.addEventListener("click", () => {
+        const realSave = panel.querySelector(".actions button.primary");
+        if (realSave) realSave.click();
+      });
+      saveBanner.appendChild(quickSave);
+      const bannerObs = new MutationObserver(() => {
+        const pending = saveBanner.dataset.state === "pending";
+        const hasRealSave = Boolean(panel.querySelector(".actions button.primary"));
+        quickSave.hidden = !(pending && hasRealSave);
+      });
+      bannerObs.observe(saveBanner, { attributes: true, attributeFilter: ["data-state"] });
+    }
+
+    let reorganizing = false;
+    function reorganizePanel() {
+      if (reorganizing) return;
+      if (panel.dataset.c120Organized === "1") return;
+      const tabKey = getActiveSettingsTabKey();
+      const groupDefs = PARAM_GROUPS[tabKey];
+      if (!groupDefs) return;
+
+      reorganizing = true;
+      try {
+        // Collect all .row elements + auxiliary elements (datalist, hints, buttons, actions)
+        const rowsByKey = new Map();
+        const extraRows = [];
+        for (const row of Array.from(panel.querySelectorAll(".row"))) {
+          const k = extractRowKey(row);
+          // Surface the hidden title tooltip as a readable inline subtitle
+          const tip = (row.getAttribute("title") || "").trim();
+          const label = row.querySelector("label:first-child");
+          if (tip && label && !label.querySelector(".c120-row-help")) {
+            const help = el("small", "c120-row-help", tip);
+            label.appendChild(help);
+          }
+          if (k && !rowsByKey.has(k)) {
+            rowsByKey.set(k, row);
+          } else {
+            extraRows.push(row);
+          }
+        }
+
+        const datalists = Array.from(panel.querySelectorAll("datalist"));
+        const hints = Array.from(panel.querySelectorAll("p.model-hint"));
+        const actions = panel.querySelector(".actions");
+        const telegramTestBtn = tabKey === "Telegram"
+          ? Array.from(panel.querySelectorAll("button")).find(b => !b.closest(".actions"))
+          : null;
+
+        const grid = el("div", "c120-param-grid");
+
+        // On Aeronaves tab, add a crystal-clear shortcut to the new Purchase Control menu
+        if (tabKey === "Aeronaves") {
+          const callout = el("div", "c120-param-callout");
+          const left = el("div");
+          left.appendChild(el("strong", "", "🛒 Nova Compra de Aeronaves (Assistida G3 / Política)"));
+          left.appendChild(el("span", "",
+            "Configure teto de gasto, modelo, aviso no Telegram e compre passo a passo com conferência real no jogo em um só lugar."));
+          const goBtn = el("button", "c120-btn c120-btn-primary", "Abrir Central de Compra →");
+          goBtn.type = "button";
+          goBtn.addEventListener("click", () => { location.hash = "#purchase"; });
+          callout.appendChild(left);
+          callout.appendChild(goBtn);
+          grid.appendChild(callout);
+        }
+
+        const placed = new Set();
+        for (const def of groupDefs) {
+          const matchedRows = [];
+          for (const key of def.keys) {
+            const row = rowsByKey.get(key);
+            if (row) {
+              matchedRows.push({ key, row });
+              placed.add(key);
+            }
+          }
+          if (!matchedRows.length) continue;
+
+          const card = el("section", "c120-param-card" + (def.wide ? " is-wide" : ""));
+          const head = el("div", "c120-param-head");
+          const titleWrap = el("div");
+          titleWrap.appendChild(el("h3", "", def.title));
+          if (def.sub) titleWrap.appendChild(el("span", "c120-param-sub", def.sub));
+          head.appendChild(titleWrap);
+          card.appendChild(head);
+
+          const body = (tabKey === "Telegram" && def.wide) ? el("div", "telegram-switch-grid") : card;
+          if (body !== card) card.appendChild(body);
+
+          for (const { key, row } of matchedRows) {
+            if (def.highlightKeys && def.highlightKeys.includes(key)) {
+              row.classList.add("c120-row-highlight");
+            }
+            body.appendChild(row);
+          }
+
+          if (tabKey === "Telegram" && def.keys.includes("telegram") && telegramTestBtn) {
+            telegramTestBtn.classList.add("c120-btn");
+            telegramTestBtn.style.marginTop = "10px";
+            card.appendChild(telegramTestBtn);
+          }
+          if (tabKey === "Aeronaves" && def.keys.includes("goal_model") && hints[0]) {
+            card.appendChild(hints[0]);
+          }
+          if (tabKey === "Aeronaves" && def.keys.includes("engine_strategy") && hints[1]) {
+            card.appendChild(hints[1]);
+          }
+          grid.appendChild(card);
+        }
+
+        // Any remaining ungrouped rows go into a clean "Outros" card so nothing is ever lost
+        const leftovers = [];
+        for (const [k, row] of rowsByKey.entries()) {
+          if (!placed.has(k)) leftovers.push(row);
+        }
+        for (const row of extraRows) leftovers.push(row);
+        if (leftovers.length) {
+          const card = el("section", "c120-param-card is-wide");
+          const head = el("div", "c120-param-head");
+          head.appendChild(el("h3", "", "Outros parâmetros"));
+          card.appendChild(head);
+          for (const row of leftovers) card.appendChild(row);
+          grid.appendChild(card);
+        }
+
+        panel.textContent = "";
+        for (const dl of datalists) panel.appendChild(dl);
+        panel.appendChild(grid);
+        if (actions) {
+          const footer = el("div", "c120-param-footer");
+          footer.appendChild(actions);
+          panel.appendChild(footer);
+        }
+        panel.dataset.c120Organized = "1";
+        if (searchInput) {
+          searchInput.value = "";
+          applySettingsFilter(panel, "", countLabel);
+        }
+      } finally {
+        reorganizing = false;
+      }
+    }
+
+    const panelObs = new MutationObserver(() => {
+      if (reorganizing) return;
+      if (!panel.querySelector(".c120-param-grid") && panel.querySelector(".row")) {
+        delete panel.dataset.c120Organized;
+        reorganizePanel();
+      }
+    });
+    panelObs.observe(panel, { childList: true });
+    if (panel.querySelector(".row")) reorganizePanel();
+  }
+
+  function applySettingsFilter(panel, query, countLabel) {
+    const q = (query || "").trim().toLocaleLowerCase();
+    const cards = Array.from(panel.querySelectorAll(".c120-param-card"));
+    let total = 0;
+    let visible = 0;
+    for (const card of cards) {
+      let cardVisible = 0;
+      for (const row of Array.from(card.querySelectorAll(".row"))) {
+        total += 1;
+        const text = (row.textContent || "").toLocaleLowerCase();
+        const show = !q || text.includes(q);
+        row.hidden = !show;
+        if (show) {
+          visible += 1;
+          cardVisible += 1;
+        }
+      }
+      card.hidden = cardVisible === 0;
+    }
+    if (countLabel) {
+      countLabel.textContent = q ? (visible + " de " + total + " parâmetros") : (total + " parâmetros organizados");
+    }
+  }
+
+  // =========================================================================
+  // 2. DEDICATED AIRCRAFT PURCHASE CONTROL (#purchaseView)
+  // =========================================================================
+  function mountPurchaseView() {
+    const purchaseView = document.getElementById("purchaseView");
+    const root = document.getElementById("purchaseAppRoot");
+    if (!purchaseView || !root || document.getElementById("c120PurchaseWrap")) return;
+
+    const wrap = el("div", "c120-purchase-wrap");
+    wrap.id = "c120PurchaseWrap";
+    root.appendChild(wrap);
+
+    // State
+    let policyData = null;
+    let settingsData = null;
+    let readinessData = null;
+    let ordersData = null;
+    let screeningData = null;
+    let selectedMode = "approval";
+    let preparedQuote = null;
+    let preparedOrderPayload = null;
+    let lastLoadAt = 0;
+
+    // --- Top KPI Strip ---
+    const kpiGrid = el("div", "c120-grid");
+    wrap.appendChild(kpiGrid);
+
+    // --- Card 1: Simplified Purchase Configuration ---
+    const cfgCard = el("section", "c120-pcard");
+    const cfgHead = el("div", "c120-pcard-head");
+    const cfgHeadLeft = el("div");
+    cfgHeadLeft.appendChild(el("h2", "", "1 · Configuração Fácil de Compra"));
+    cfgHeadLeft.appendChild(el("p", "", "Escolha o modo de operação, o modelo desejado, os limites de gasto e o aviso no Telegram."));
+    cfgHead.appendChild(cfgHeadLeft);
+    const btnRefreshAll = el("button", "c120-btn", "↻ Atualizar tudo");
+    btnRefreshAll.type = "button";
+    cfgHead.appendChild(btnRefreshAll);
+    cfgCard.appendChild(cfgHead);
+
+    // 3 Mode Cards
+    const modeGrid = el("div", "c120-mode-cards");
+    const modeDefs = [
+      ["analyze", "🔍 Somente Analisar", "Apenas estuda rotas e calcula lucros. Nenhuma compra é executada."],
+      ["approval", "🛡️ Aprovação Assistida (G3)", "Recomendado: você valida a rota e o preço real no jogo e confirma cada compra."],
+      ["autonomous", "🤖 Autônomo (Dentro dos Limites)", "Prepara a política para compras automáticas respeitando os tetos abaixo."],
+    ];
+    const modeBtns = new Map();
+    function setModeUI(mode) {
+      selectedMode = mode;
+      for (const [m, b] of modeBtns.entries()) b.classList.toggle("is-selected", m === mode);
+    }
+    for (const [key, title, desc] of modeDefs) {
+      const btn = el("button", "c120-mode-card");
+      btn.type = "button";
+      btn.appendChild(el("strong", "", title));
+      btn.appendChild(el("span", "", desc));
+      btn.addEventListener("click", () => setModeUI(key));
+      modeBtns.set(key, btn);
+      modeGrid.appendChild(btn);
+    }
+    cfgCard.appendChild(modeGrid);
+
+    // Essential fields grid
+    const essGrid = el("div", "c120-form-grid");
+    function makeField(id, label, type, hint, extra) {
+      const box = el("div", "c120-field");
+      const lab = el("label", "", label);
+      lab.htmlFor = id;
+      const inp = type === "select" ? el("select") : el("input");
+      if (type !== "select") inp.type = type;
+      inp.id = id;
+      if (extra) Object.assign(inp, extra);
+      box.appendChild(lab);
+      box.appendChild(inp);
+      if (hint) box.appendChild(el("small", "", hint));
+      return { box, inp };
+    }
+
+    const fModel = makeField("pModelInput", "Modelo desejado", "text", "Ex.: A380-800 (usado na triagem e compras)", { list: "pModelDatalist", placeholder: "A380-800" });
+    const fEngine = makeField("pEngineInput", "Motorização preferida", "text", "Ex.: name:RR Trent 972, fastest, economical ou default", { placeholder: "name:RR Trent 972" });
+    const fMaxSingle = makeField("pMaxSingle", "Teto por aeronave (US$)", "number", "Valor máximo permitido por compra", { min: 0, step: 1000000 });
+    const fMaxDaily = makeField("pMaxDaily", "Teto diário em 24h (US$)", "number", "Limite total de gastos em 24h", { min: 0, step: 1000000 });
+    const fMaxCount = makeField("pMaxCount", "Máx. compras em 24h", "number", "Recomendado: 1 durante homologação", { min: 0, max: 100, step: 1 });
+    const fReserve = makeField("pReserve", "Reserva mínima de caixa (US$)", "number", "Saldo que o bot nunca deve gastar", { min: 0, step: 100000 });
+    for (const f of [fModel, fEngine, fMaxSingle, fMaxDaily, fMaxCount, fReserve]) essGrid.appendChild(f.box);
+    const modelDatalist = el("datalist");
+    modelDatalist.id = "pModelDatalist";
+    cfgCard.appendChild(modelDatalist);
+    cfgCard.appendChild(essGrid);
+
+    // Clear Toggles
+    const togglesGrid = el("div", "c120-toggles-grid");
+    function makeToggle(id, title, sub) {
+      const lab = el("label", "c120-toggle-item");
+      const text = el("div");
+      text.appendChild(el("strong", "", title));
+      text.appendChild(el("small", "", sub));
+      const chk = el("input");
+      chk.type = "checkbox";
+      chk.id = id;
+      lab.appendChild(text);
+      lab.appendChild(chk);
+      togglesGrid.appendChild(lab);
+      return chk;
+    }
+    const tPlanning = makeToggle("pOptPlanning", "Habilitar planejamento inteligente", "Analisa caixa, hangar e melhores rotas");
+    const tNewBuy = makeToggle("pOptNewBuy", "Permitir compras pela nova política", "Libera compra assistida/autônoma conforme gate");
+    const tTelegram = makeToggle("pOptTelegramAircraft", "📨 Avisar no Telegram ao comprar", "Envia modelo, matrícula, rota e custo");
+    const tLegacy = makeToggle("pOptLegacyBuy", "⚠️ Compra legada antiga", "Recomendado manter DESLIGADA para evitar conflito");
+    cfgCard.appendChild(togglesGrid);
+
+    // Collapsible Advanced Box (hides complex weights & hub thresholds by default!)
+    const advDetails = el("details", "c120-advanced-box");
+    advDetails.appendChild(el("summary", "", "▸ Ajustes avançados (hubs, payback mínimo e pesos do ranking)"));
+    const advGrid = el("div", "c120-form-grid");
+    advGrid.style.marginTop = "12px";
+    const fCycleSpend = makeField("pMaxCycle", "Máximo por ciclo (US$)", "number", "", { min: 0 });
+    const fMinProfit = makeField("pMinProfit", "Lucro diário mínimo (US$)", "number", "", { min: 0 });
+    const fPayback = makeField("pPayback", "Payback máximo (dias, 0 = livre)", "number", "", { min: 0, max: 3650 });
+    const fHubSingle = makeField("pHubSingle", "Máximo por hub (US$)", "number", "", { min: 0 });
+    const fHubPoints = makeField("pHubPoints", "Máximo pontos por hub", "number", "", { min: 0 });
+    const fAutoHub = makeField("pAutoHub", "Comprar hubs pela nova política", "select", "");
+    fAutoHub.inp.appendChild(new Option("Desativado", "0"));
+    fAutoHub.inp.appendChild(new Option("Ativado", "1"));
+    for (const f of [fCycleSpend, fMinProfit, fPayback, fHubSingle, fHubPoints, fAutoHub]) advGrid.appendChild(f.box);
+    advDetails.appendChild(advGrid);
+    cfgCard.appendChild(advDetails);
+
+    // Save + Stop actions
+    const cfgActions = el("div", "c120-actions");
+    const btnSaveCfg = el("button", "c120-btn c120-btn-primary", "💾 Salvar configuração de compra");
+    btnSaveCfg.type = "button";
+    const btnStopAll = el("button", "c120-btn c120-btn-danger", "🛑 Suspender todas as compras");
+    btnStopAll.type = "button";
+    cfgActions.appendChild(btnSaveCfg);
+    cfgActions.appendChild(btnStopAll);
+    cfgCard.appendChild(cfgActions);
+    const cfgMsg = el("div", "c120-status-msg", "");
+    cfgCard.appendChild(cfgMsg);
+    wrap.appendChild(cfgCard);
+
+    // --- Card 2: 3-Step Assisted Purchase Wizard (G3) ---
+    const wizCard = el("section", "c120-pcard");
+    const wizHead = el("div", "c120-pcard-head");
+    const wizHeadLeft = el("div");
+    wizHeadLeft.appendChild(el("h2", "", "2 · Assistente de Compra Assistida (Passo a Passo G3)"));
+    wizHeadLeft.appendChild(el("p", "", "Escolha uma rota rentável, valide o preço exato no jogo sem gastar nada e só então confirme a compra."));
+    wizHead.appendChild(wizHeadLeft);
+    wizCard.appendChild(wizHead);
+
+    const wizSteps = el("div", "c120-wizard-steps");
+
+    // Step 1: Pick route + aircraft + cabin
+    const step1 = el("div", "c120-step-box");
+    const s1Title = el("h3", "c120-step-title");
+    s1Title.appendChild(el("span", "c120-step-num", "1"));
+    s1Title.appendChild(el("span", "", "Escolher rota, aeronave e cabine Y / J / F"));
+    step1.appendChild(s1Title);
+
+    const topRoutesWrap = el("div", "c120-table-wrap");
+    topRoutesWrap.appendChild(el("p", "c120-card-sub", "Carregando melhores rotas da triagem..."));
+    step1.appendChild(topRoutesWrap);
+
+    const s1Grid = el("div", "c120-form-grid");
+    s1Grid.style.marginTop = "12px";
+    const wModel = makeField("wModelSel", "Modelo (catálogo do jogo)", "select", "Selecione o modelo de aeronave");
+    const wEngine = makeField("wEngineSel", "Motor", "select", "Motores observados para o modelo");
+    const wOrigin = makeField("wOriginId", "Hub de origem (ID)", "text", "Preenchido ao clicar em Selecionar", { placeholder: "2499" });
+    const wDest = makeField("wDestId", "Destino (ID)", "text", "Preenchido ao clicar em Selecionar", { placeholder: "3939" });
+    const wDist = makeField("wDistKm", "Distância (km)", "number", "", { min: 1, value: 4760 });
+    const wSeatY = makeField("wSeatY", "Assentos Y (Econômica)", "number", "", { min: 0, value: 159 });
+    const wSeatJ = makeField("wSeatJ", "Assentos J (Executiva)", "number", "", { min: 0, value: 102 });
+    const wSeatF = makeField("wSeatF", "Assentos F (Primeira)", "number", "", { min: 0, value: 79 });
+    for (const f of [wModel, wEngine, wOrigin, wDest, wDist, wSeatY, wSeatJ, wSeatF]) s1Grid.appendChild(f.box);
+    step1.appendChild(s1Grid);
+    const s1SelectedInfo = el("div", "c120-card-sub", "Dica: clique em «Selecionar» em qualquer rota acima para preencher automaticamente Hub, Destino e Cabine ótima.");
+    step1.appendChild(s1SelectedInfo);
+    wizSteps.appendChild(step1);
+
+    // Step 2: Validate & Quote in Game (Read-Only)
+    const step2 = el("div", "c120-step-box");
+    const s2Title = el("h3", "c120-step-title");
+    s2Title.appendChild(el("span", "c120-step-num", "2"));
+    s2Title.appendChild(el("span", "", "Validar rota e cotar preço real no jogo (somente leitura · US$ 0)"));
+    step2.appendChild(s2Title);
+    const btnValidateQuote = el("button", "c120-btn c120-btn-primary", "🔍 Validar Rota & Cotar Preço Real no Jogo");
+    btnValidateQuote.type = "button";
+    step2.appendChild(btnValidateQuote);
+    const quoteBox = el("div", "c120-quote-box");
+    quoteBox.hidden = true;
+    step2.appendChild(quoteBox);
+    wizSteps.appendChild(step2);
+
+    // Step 3: Explicit Confirm & Buy 1 unit
+    const step3 = el("div", "c120-step-box");
+    const s3Title = el("h3", "c120-step-title");
+    s3Title.appendChild(el("span", "c120-step-num", "3"));
+    s3Title.appendChild(el("span", "", "Autorizar compra real de 1 unidade (G3)"));
+    step3.appendChild(s3Title);
+    const confirmLabel = el("label", "c120-confirm-row");
+    const confirmChk = el("input");
+    confirmChk.type = "checkbox";
+    confirmChk.disabled = true;
+    confirmLabel.appendChild(confirmChk);
+    confirmLabel.appendChild(el("span", "", "Confirmo que revisei o modelo, motor, hub de entrega, rota, cabine Y/J/F e o valor exato cotado no Passo 2."));
+    step3.appendChild(confirmLabel);
+    const btnBuyNow = el("button", "c120-btn c120-btn-primary", "🛒 Comprar 1 Aeronave Agora (G3)");
+    btnBuyNow.type = "button";
+    btnBuyNow.disabled = true;
+    step3.appendChild(btnBuyNow);
+    const buyResultMsg = el("div", "c120-status-msg", "");
+    step3.appendChild(buyResultMsg);
+    wizSteps.appendChild(step3);
+
+    wizCard.appendChild(wizSteps);
+    wrap.appendChild(wizCard);
+
+    // --- Card 3: Recent Orders & Post-Delivery Queue ---
+    const ordCard = el("section", "c120-pcard");
+    const ordHead = el("div", "c120-pcard-head");
+    const ordHeadLeft = el("div");
+    ordHeadLeft.appendChild(el("h2", "", "3 · Pedidos Recentes & Entregas em Andamento"));
+    ordHeadLeft.appendChild(el("p", "", "Acompanhamento do diário real de compras e rotas aguardando chegada da aeronave no hub."));
+    ordHead.appendChild(ordHeadLeft);
+    ordCard.appendChild(ordHead);
+    const ordersTableWrap = el("div", "c120-table-wrap");
+    ordersTableWrap.appendChild(el("p", "c120-card-sub", "Carregando pedidos..."));
+    ordCard.appendChild(ordersTableWrap);
+    wrap.appendChild(ordCard);
+
+    // --- Helpers & Rendering ---
+    function syncEnginesForModel(modelId, preferredEngineId) {
+      wEngine.inp.textContent = "";
+      const models = (ordersData && ordersData.catalog_models) || [];
+      const found = models.find(m => String(m.id) === String(modelId));
+      const engines = (found && found.engines) || [];
+      if (!engines.length) {
+        wEngine.inp.appendChild(new Option("Motor #7 (RR Trent 972 / padrão)", preferredEngineId || "7"));
+        return;
+      }
+      for (const eng of engines) {
+        wEngine.inp.appendChild(new Option(eng.label + " (#" + eng.engine_id + ")", eng.engine_id));
+      }
+      if (preferredEngineId && engines.some(e => e.engine_id === String(preferredEngineId))) {
+        wEngine.inp.value = String(preferredEngineId);
+      } else {
+        const prefTxt = (fEngine.inp.value || "").replace(/^name:/i, "").trim().toLowerCase();
+        const match = prefTxt ? engines.find(e => e.label.toLowerCase().includes(prefTxt)) : null;
+        if (match) wEngine.inp.value = match.engine_id;
+      }
+    }
+
+    wModel.inp.addEventListener("change", () => {
+      syncEnginesForModel(wModel.inp.value);
+      invalidateQuote();
+    });
+    for (const f of [wEngine, wOrigin, wDest, wDist, wSeatY, wSeatJ, wSeatF]) {
+      f.inp.addEventListener("change", invalidateQuote);
+    }
+
+    function invalidateQuote() {
+      preparedQuote = null;
+      preparedOrderPayload = null;
+      confirmChk.checked = false;
+      confirmChk.disabled = true;
+      btnBuyNow.disabled = true;
+    }
+
+    confirmChk.addEventListener("change", () => {
+      btnBuyNow.disabled = !(confirmChk.checked && preparedOrderPayload);
+    });
+
+    function applyRouteToWizard(row) {
+      if (!row) return;
+      wOrigin.inp.value = String(row.origin_id || "");
+      wDest.inp.value = String(row.destination_id || "");
+      wDist.inp.value = String(row.distance_km || 1000);
+      if (row.layout_yjf) {
+        wSeatY.inp.value = String(row.layout_yjf.y ?? 0);
+        wSeatJ.inp.value = String(row.layout_yjf.j ?? 0);
+        wSeatF.inp.value = String(row.layout_yjf.f ?? 0);
+      }
+      s1SelectedInfo.textContent = "Rota selecionada: " + (row.origin_code || row.origin_id)
+        + " → " + (row.destination_code || row.destination_id)
+        + " (" + row.distance_km + " km · Lucro est.: " + fmtUsd(row.profit_per_day) + "/dia). Agora clique no Passo 2 para validar no jogo.";
+      invalidateQuote();
+      step2.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    purchasePrefillCallback = applyRouteToWizard;
+
+    function renderKpis() {
+      kpiGrid.replaceChildren();
+      const cash = (readinessData && readinessData.conservative_cash) || {};
+      const hangar = (readinessData && readinessData.hangar) || {};
+      const pol = (policyData && policyData.policy) || {};
+      const modeLabels = { analyze: "Somente analisar", approval: "Aprovação assistida (G3)", autonomous: "Autônomo" };
+
+      const c1 = el("div", "c120-card");
+      c1.appendChild(el("div", "c120-card-label", "Caixa Livre Conservador"));
+      c1.appendChild(el("div", "c120-card-value", fmtCompact(cash.conservative_free_cash_usd)));
+      c1.appendChild(el("div", "c120-card-sub", "Bruto: " + fmtCompact(cash.gross_cash_usd)));
+      kpiGrid.appendChild(c1);
+
+      const c2 = el("div", "c120-card");
+      c2.appendChild(el("div", "c120-card-label", "Hangar PAX"));
+      const freeSlots = typeof hangar.free === "number" ? hangar.free : null;
+      c2.appendChild(el("div", "c120-card-value",
+        typeof hangar.capacity === "number" ? (hangar.occupied + " / " + hangar.capacity) : "—"));
+      const b2 = el("span", "c120-badge " + (freeSlots > 0 ? "c120-ok" : "c120-blocked"),
+        freeSlots == null ? "A confirmar" : (freeSlots > 0 ? freeSlots + " vaga(s) livre(s)" : "Sem vaga livre"));
+      c2.appendChild(b2);
+      kpiGrid.appendChild(c2);
+
+      const c3 = el("div", "c120-card");
+      c3.appendChild(el("div", "c120-card-label", "Política de Compra"));
+      c3.appendChild(el("div", "c120-card-value", modeLabels[pol.mode] || "—"));
+      c3.appendChild(el("div", "c120-card-sub",
+        "Teto: " + fmtCompact(pol.max_single_investment) + " · Máx. " + (pol.max_acquisitions_per_day ?? "—") + "/24h"));
+      kpiGrid.appendChild(c3);
+
+      const c4 = el("div", "c120-card");
+      c4.appendChild(el("div", "c120-card-label", "Aviso Telegram (Compras)"));
+      const tgOn = Boolean(tTelegram.checked);
+      const tgBadge = el("span", "c120-badge " + (tgOn ? "c120-ok" : "c120-warning"),
+        tgOn ? "ATIVADO" : "DESATIVADO");
+      c4.appendChild(tgBadge);
+      const quickTg = el("button", "c120-btn c120-btn-sm", tgOn ? "Desativar aviso" : "Ativar aviso agora");
+      quickTg.type = "button";
+      quickTg.style.marginTop = "8px";
+      quickTg.style.display = "block";
+      quickTg.addEventListener("click", async () => {
+        quickTg.disabled = true;
+        try {
+          await postJson("/api/settings", { options: { telegram_aircraft: !tgOn } });
+          tTelegram.checked = !tgOn;
+          renderKpis();
+          cfgMsg.className = "c120-status-msg ok";
+          cfgMsg.textContent = "Aviso de compra de aeronaves no Telegram " + (!tgOn ? "ATIVADO." : "DESATIVADO.");
+        } catch (err) {
+          cfgMsg.className = "c120-status-msg err";
+          cfgMsg.textContent = "Falha ao atualizar Telegram: " + err.message;
+        } finally {
+          quickTg.disabled = false;
+        }
+      });
+      c4.appendChild(quickTg);
+      kpiGrid.appendChild(c4);
+    }
+
+    function populateForms() {
+      const pol = (policyData && policyData.policy) || {};
+      setModeUI(pol.mode || "approval");
+      fMaxSingle.inp.value = pol.max_single_investment ?? 230000000;
+      fMaxDaily.inp.value = pol.max_daily_spend ?? 230000000;
+      fMaxCount.inp.value = pol.max_acquisitions_per_day ?? 1;
+      fCycleSpend.inp.value = pol.max_cycle_spend ?? 230000000;
+      fMinProfit.inp.value = pol.min_daily_profit ?? 0;
+      fPayback.inp.value = pol.max_payback_days ?? 0;
+      fHubSingle.inp.value = pol.max_hub_investment ?? 0;
+      fHubPoints.inp.value = pol.max_hub_points ?? 0;
+      fAutoHub.inp.value = pol.auto_buy_hub ? "1" : "0";
+      tPlanning.checked = Boolean(pol.planning_enabled);
+      tNewBuy.checked = Boolean(pol.auto_buy_aircraft);
+
+      if (settingsData) {
+        const findText = k => ((settingsData.text || []).find(x => x.key === k) || {}).value || "";
+        const findOpt = k => {
+          for (const tab of (settingsData.tabs || [])) {
+            const s = (tab.switches || []).find(x => x.key === k);
+            if (s) return Boolean(s.value);
+          }
+          return false;
+        };
+        const findNum = k => {
+          for (const tab of (settingsData.tabs || [])) {
+            const f = (tab.fields || []).find(x => x.key === k);
+            if (f) return f.value;
+          }
+          return 100000;
+        };
+        fModel.inp.value = findText("goal_model") || "A380-800";
+        fEngine.inp.value = findText("engine_preference") || "default";
+        fReserve.inp.value = findNum("cash_reserve");
+        tTelegram.checked = findOpt("telegram_aircraft");
+        tLegacy.checked = findOpt("autobuy_aircraft");
+
+        modelDatalist.textContent = "";
+        for (const name of (settingsData.aircraft_options || [])) {
+          const opt = document.createElement("option");
+          opt.value = name;
+          modelDatalist.appendChild(opt);
+        }
+      }
+
+      // Populate wizard model & engine dropdowns
+      const models = (ordersData && ordersData.catalog_models) || [];
+      const prevModel = wModel.inp.value;
+      wModel.inp.textContent = "";
+      if (models.length) {
+        for (const m of models) {
+          wModel.inp.appendChild(new Option(m.name + " · " + m.capacity + " pax · " + fmtCompact(m.price), m.id));
+        }
+        const desiredName = (fModel.inp.value || "A380-800").trim().toLowerCase();
+        const desired = models.find(m => m.name.toLowerCase() === desiredName) || models.find(m => m.id === "2") || models[0];
+        wModel.inp.value = prevModel && models.some(m => m.id === prevModel) ? prevModel : desired.id;
+        syncEnginesForModel(wModel.inp.value);
+      } else {
+        wModel.inp.appendChild(new Option("A380-800 (#2)", "2"));
+        syncEnginesForModel("2", "7");
+      }
+
+      renderKpis();
+    }
+
+    function renderTopRoutes() {
+      topRoutesWrap.replaceChildren();
+      const rows = (screeningData && screeningData.top_k) || [];
+      if (!rows.length) {
+        topRoutesWrap.appendChild(el("p", "c120-card-sub", "Sem rotas candidatas no banco nativo agora."));
+        return;
+      }
+      const table = el("table", "c120-table");
+      const thead = el("thead");
+      const tr = el("tr");
+      for (const h of ["#", "Rota", "Dist.", "Demanda Y/J/F", "Cabine Ótima", "Lucro Est./dia", "Ação"]) {
+        tr.appendChild(el("th", "", h));
+      }
+      thead.appendChild(tr);
+      table.appendChild(thead);
+      const tbody = el("tbody");
+      rows.slice(0, 8).forEach((row, idx) => {
+        const line = el("tr");
+        line.appendChild(el("td", "", String(idx + 1)));
+        line.appendChild(el("td", "", row.origin_code + " → " + row.destination_code));
+        line.appendChild(el("td", "", row.distance_km + " km"));
+        line.appendChild(el("td", "", row.daily_demand.y + "/" + row.daily_demand.j + "/" + row.daily_demand.f));
+        line.appendChild(el("td", "", row.layout_yjf.y + "Y / " + row.layout_yjf.j + "J / " + row.layout_yjf.f + "F"));
+        line.appendChild(el("td", "", fmtUsd(row.profit_per_day)));
+        const tdAct = el("td");
+        const pick = el("button", "c120-btn c120-btn-sm", "Selecionar");
+        pick.type = "button";
+        pick.addEventListener("click", () => applyRouteToWizard(row));
+        tdAct.appendChild(pick);
+        line.appendChild(tdAct);
+        tbody.appendChild(line);
+      });
+      table.appendChild(tbody);
+      topRoutesWrap.appendChild(table);
+    }
+
+    function renderOrders() {
+      ordersTableWrap.replaceChildren();
+      const orders = (ordersData && ordersData.orders) || [];
+      if (!orders.length) {
+        ordersTableWrap.appendChild(el("p", "c120-card-sub", "Nenhuma compra registrada no diário de investimentos ainda."));
+        return;
+      }
+      const table = el("table", "c120-table");
+      const thead = el("thead");
+      const tr = el("tr");
+      for (const h of ["Estado", "Modelo", "Matrícula", "Rota Planejada", "Cabine", "Custo", "Débito Extrato", "Atualizado"]) {
+        tr.appendChild(el("th", "", h));
+      }
+      thead.appendChild(tr);
+      table.appendChild(thead);
+      const tbody = el("tbody");
+      for (const ord of orders) {
+        const line = el("tr");
+        const tdState = el("td");
+        const st = ord.state || "—";
+        const cls = st === "CONFIRMED" ? "c120-ok" : (ord.isolated_checkout_debit ? "c120-warning" : "c120-blocked");
+        const stLabel = st === "CONFIRMED" ? "CONFIRMADO" : (ord.isolated_checkout_debit ? "EM ENTREGA" : st);
+        tdState.appendChild(el("span", "c120-badge " + cls, stLabel));
+        line.appendChild(tdState);
+        line.appendChild(el("td", "", ord.model_name || "—"));
+        line.appendChild(el("td", "", ord.registration || "—"));
+        line.appendChild(el("td", "", (ord.origin_code || "—") + " → " + (ord.destination_code || "—")));
+        const cab = ord.configuration_yjf || {};
+        line.appendChild(el("td", "", (cab.y ?? 0) + "Y/" + (cab.j ?? 0) + "J/" + (cab.f ?? 0) + "F"));
+        line.appendChild(el("td", "", fmtUsd(ord.checkout_cost)));
+        line.appendChild(el("td", "", ord.isolated_checkout_debit ? "Confirmado ✓" : "Pendente"));
+        const ts = ord.updated_at ? new Date(ord.updated_at * 1000).toLocaleString("pt-BR") : "—";
+        line.appendChild(el("td", "", ts));
+        tbody.appendChild(line);
+      }
+      table.appendChild(tbody);
+      ordersTableWrap.appendChild(table);
+    }
+
+    // Save Config button (updates both investment policy AND settings in 1 click!)
+    btnSaveCfg.addEventListener("click", async () => {
+      if (!policyData || !policyData.policy) {
+        cfgMsg.className = "c120-status-msg err";
+        cfgMsg.textContent = "Aguarde carregar a política atual antes de salvar.";
+        return;
+      }
+      btnSaveCfg.disabled = true;
+      cfgMsg.className = "c120-status-msg";
+      cfgMsg.textContent = "Salvando política e configurações...";
+      try {
+        const current = policyData.policy;
+        const nextPolicy = Object.assign({}, current, {
+          planning_enabled: Boolean(tPlanning.checked),
+          mode: selectedMode,
+          auto_buy_aircraft: Boolean(tNewBuy.checked),
+          auto_buy_hub: fAutoHub.inp.value === "1",
+          max_single_investment: Math.max(0, parseInt(fMaxSingle.inp.value || "0", 10) || 0),
+          max_daily_spend: Math.max(0, parseInt(fMaxDaily.inp.value || "0", 10) || 0),
+          max_cycle_spend: Math.max(0, parseInt(fCycleSpend.inp.value || "0", 10) || 0),
+          max_acquisitions_per_day: Math.max(0, Math.min(100, parseInt(fMaxCount.inp.value || "0", 10) || 0)),
+          min_daily_profit: Math.max(0, parseInt(fMinProfit.inp.value || "0", 10) || 0),
+          max_payback_days: Math.max(0, parseInt(fPayback.inp.value || "0", 10) || 0),
+          max_hub_investment: Math.max(0, parseInt(fHubSingle.inp.value || "0", 10) || 0),
+          max_hub_points: Math.max(0, parseInt(fHubPoints.inp.value || "0", 10) || 0),
+        });
+        await postJson("/api/investment/policy", {
+          expected_version: policyData.version,
+          policy: nextPolicy,
+        });
+        await postJson("/api/settings", {
+          settings: { cash_reserve: Math.max(0, parseInt(fReserve.inp.value || "100000", 10) || 0) },
+          options: {
+            telegram_aircraft: Boolean(tTelegram.checked),
+            autobuy_aircraft: Boolean(tLegacy.checked),
+          },
+          text: {
+            goal_model: (fModel.inp.value || "auto").trim(),
+            engine_preference: (fEngine.inp.value || "default").trim() || "default",
+          },
+        });
+        cfgMsg.className = "c120-status-msg ok";
+        cfgMsg.textContent = "Configurações de compra e alertas no Telegram salvas com sucesso!";
+        await refreshPurchaseData(true);
+      } catch (err) {
+        cfgMsg.className = "c120-status-msg err";
+        cfgMsg.textContent = "Erro ao salvar: " + err.message;
+      } finally {
+        btnSaveCfg.disabled = false;
+      }
+    });
+
+    btnStopAll.addEventListener("click", async () => {
+      btnStopAll.disabled = true;
+      cfgMsg.className = "c120-status-msg";
+      cfgMsg.textContent = "Suspendendo compras automáticas...";
+      try {
+        await postJson("/api/investment/stop", {});
+        await postJson("/api/settings", { options: { autobuy_aircraft: false } });
+        cfgMsg.className = "c120-status-msg ok";
+        cfgMsg.textContent = "Todas as compras (nova política e legada) foram suspensas.";
+        await refreshPurchaseData(true);
+      } catch (err) {
+        cfgMsg.className = "c120-status-msg err";
+        cfgMsg.textContent = "Falha ao suspender: " + err.message;
+      } finally {
+        btnStopAll.disabled = false;
+      }
+    });
+
+    // Step 2: Live Read-Only Validation & Checkout Quote
+    btnValidateQuote.addEventListener("click", async () => {
+      const originId = wOrigin.inp.value.trim();
+      const destId = wDest.inp.value.trim();
+      const distKm = parseInt(wDist.inp.value || "0", 10) || 1;
+      const modelId = wModel.inp.value;
+      const engineId = wEngine.inp.value;
+      const cab = {
+        y: Math.max(0, parseInt(wSeatY.inp.value || "0", 10) || 0),
+        j: Math.max(0, parseInt(wSeatJ.inp.value || "0", 10) || 0),
+        f: Math.max(0, parseInt(wSeatF.inp.value || "0", 10) || 0),
+      };
+      if (!originId || !destId || originId === destId) {
+        quoteBox.hidden = false;
+        quoteBox.className = "c120-quote-box is-error";
+        quoteBox.textContent = "Selecione uma rota válida (Hub de origem e Destino) no Passo 1 antes de validar.";
+        return;
+      }
+
+      invalidateQuote();
+      btnValidateQuote.disabled = true;
+      quoteBox.hidden = false;
+      quoteBox.className = "c120-quote-box";
+      quoteBox.textContent = "1/4 Validando rota ao vivo no jogo (0 aeronaves na rota e sem evento)...";
+
+      try {
+        // 1. Live route observation
+        const routeRes = await postJson("/api/admin/route-observation", {
+          routes: [{ origin_id: originId, destination_id: destId, distance_km: distKm }],
+        });
+        const observed = (routeRes.results || [])[0] || {};
+        const detail = observed.route_detail || {};
+        if (observed.status !== "observed") {
+          throw new Error("Rota não confirmada no jogo (" + (observed.status || "erro") + ").");
+        }
+        if ((detail.observed_aircraft_on_route || 0) > 0) {
+          throw new Error("A rota já possui " + detail.observed_aircraft_on_route + " aeronave(s) operando.");
+        }
+        if (detail.event_demand_boosted) {
+          throw new Error("A rota está com evento de demanda ativo; escolha outra rota sem evento.");
+        }
+
+        // 2. Delivery hub mapping
+        quoteBox.textContent = "2/4 Mapeando hub de entrega no formulário de compra...";
+        const hubsRes = await postJson("/api/admin/delivery-hub-options", { model_id: modelId });
+        const hubMatch = (hubsRes.options || []).find(opt => String(opt.airport_id) === originId);
+        if (!hubMatch || !hubMatch.delivery_hub_id) {
+          throw new Error("Hub de origem #" + originId + " não encontrado nas opções de entrega do jogo.");
+        }
+
+        // 3. Read-only live checkout quote
+        quoteBox.textContent = "3/4 Cotando preço exato, motor e matrícula no jogo (somente leitura)...";
+        const previewRes = await postJson("/api/admin/aircraft-order-preview", {
+          model_id: modelId,
+          delivery_hub_id: String(hubMatch.delivery_hub_id),
+          engine_id: engineId,
+          configuration_yjf: cab,
+        });
+        if (previewRes.status !== "matched") {
+          throw new Error("Prévia do checkout não confirmada (" + (previewRes.status || "erro") + ").");
+        }
+        const cost = previewRes.displayed_cost_usd;
+        const reg = previewRes.registration || "a confirmar";
+
+        // 4. Canonical G3 order payload preparation
+        quoteBox.textContent = "4/4 Gerando chave de aprovação exata (SHA-256)...";
+        const prepRes = await postJson("/api/admin/assisted-order-prepare", {
+          model_id: modelId,
+          engine_id: engineId,
+          hub_id: originId,
+          destination_id: destId,
+          delivery_hub_id: String(hubMatch.delivery_hub_id),
+          configuration_yjf: cab,
+          checkout_cost: cost,
+          estimated_cost: cost,
+        });
+        preparedQuote = { observed, detail, hubMatch, previewRes };
+        preparedOrderPayload = prepRes.order_payload;
+
+        quoteBox.className = "c120-quote-box is-ready";
+        quoteBox.replaceChildren();
+        quoteBox.appendChild(el("strong", "", "✅ Conferência Oficial do Jogo Aprovada (Somente Leitura)"));
+        const summaryLines = [
+          "Aeronave: " + (wModel.inp.selectedOptions[0]?.textContent || ("#" + modelId)) + " · Motor: " + (wEngine.inp.selectedOptions[0]?.textContent || ("#" + engineId)),
+          "Hub de entrega: " + (hubMatch.label || originId) + " · Rota: " + (detail.origin_code || originId) + " → " + (detail.destination_code || destId) + " (0 aviões na rota, sem evento)",
+          "Cabine configurada: " + cab.y + "Y / " + cab.j + "J / " + cab.f + "F · Matrícula prevista: " + reg,
+          "Preço exato no checkout: " + fmtUsd(cost),
+        ];
+        for (const txt of summaryLines) quoteBox.appendChild(el("div", "c120-card-sub", txt));
+
+        confirmChk.disabled = false;
+        confirmChk.checked = false;
+        btnBuyNow.disabled = true;
+      } catch (err) {
+        quoteBox.className = "c120-quote-box is-error";
+        quoteBox.textContent = "❌ Não foi possível validar agora: " + err.message + " (se o worker estiver ocupado em um ciclo, aguarde alguns segundos e tente novamente).";
+      } finally {
+        btnValidateQuote.disabled = false;
+      }
+    });
+
+    // Step 3: Execute 1 Real G3 Purchase
+    btnBuyNow.addEventListener("click", async () => {
+      if (!preparedOrderPayload || !confirmChk.checked) return;
+      btnBuyNow.disabled = true;
+      confirmChk.disabled = true;
+      buyResultMsg.className = "c120-status-msg";
+      buyResultMsg.textContent = "Enviando encomenda única G3 ao jogo... aguarde a conferência do extrato.";
+      try {
+        const res = await postJson("/api/admin/assisted-aircraft-order", preparedOrderPayload);
+        const ok = res.state === "CONFIRMED" || res.state === "SUBMITTED" || res.isolated_checkout_debit === true;
+        buyResultMsg.className = "c120-status-msg " + (ok ? "ok" : "err");
+        if (ok) {
+          buyResultMsg.textContent = "✅ Encomenda enviada! Estado: " + res.state
+            + (res.isolated_checkout_debit ? " · Débito confirmado no extrato" : "")
+            + (res.telegram_notified ? " · Aviso enviado no Telegram" : "")
+            + (res.post_delivery_registered ? " · Rota pós-entrega agendada" : "");
+          invalidateQuote();
+          await refreshPurchaseData(true);
+        } else {
+          buyResultMsg.textContent = "Compra bloqueada pelo pré-voo: " + ((res.reasons || []).join(", ") || res.state);
+        }
+      } catch (err) {
+        buyResultMsg.className = "c120-status-msg err";
+        buyResultMsg.textContent = "Erro ao executar compra G3: " + err.message;
+      }
+    });
+
+    async function refreshPurchaseData(force) {
+      const now = Date.now();
+      if (!force && now - lastLoadAt < 30000) return;
+      lastLoadAt = now;
+      try {
+        const [pol, set, ready, ord] = await Promise.all([
+          fetchJson("/api/investment/policy"),
+          fetchJson("/api/settings"),
+          fetchJson("/api/investment/readiness"),
+          fetchJson("/api/investment/orders"),
+        ]);
+        policyData = pol;
+        settingsData = set;
+        readinessData = ready;
+        ordersData = ord;
+        populateForms();
+        renderOrders();
+      } catch (err) {
+        cfgMsg.className = "c120-status-msg err";
+        cfgMsg.textContent = "Erro ao carregar dados de compra: " + err.message;
+      }
+      fetchJson("/api/investment/screening?top_k=8").then(sc => {
+        screeningData = sc;
+        renderTopRoutes();
+        if (pendingRoutePrefill) {
+          applyRouteToWizard(pendingRoutePrefill);
+          pendingRoutePrefill = null;
+        }
+      }).catch(() => {
+        topRoutesWrap.replaceChildren(el("p", "c120-card-sub", "Triagem de rotas indisponível agora."));
+      });
+    }
+
+    btnRefreshAll.addEventListener("click", () => refreshPurchaseData(true));
+
+    const obs = new MutationObserver(() => {
+      if (!purchaseView.hidden) refreshPurchaseData(false);
+    });
+    obs.observe(purchaseView, { attributes: true, attributeFilter: ["hidden"] });
+    if (!purchaseView.hidden) refreshPurchaseData(true);
+  }
+
+  // =========================================================================
+  // 3. HUBS COLLAPSIBLE NAVIGATION & COCKPIT 120% (#hubsView)
+  // =========================================================================
   function loadOpenState() {
     try {
       const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
@@ -70,7 +1174,6 @@
 
     const stateMap = loadOpenState();
 
-    // Locate existing DOM blocks safely by their stable IDs / classes without altering any ID.
     const nativeDemand = document.getElementById("nativeDemandHeading")?.closest("section");
     const historicalRoutes = document.getElementById("historicalRoutes");
     const policyCard = mainCard.querySelector(".hub-policy");
@@ -85,7 +1188,6 @@
     const sourceProbe = document.getElementById("gameSourceProbePanel");
     const historyProbe = document.getElementById("flightHistoryProbePanel");
 
-    // Top sticky navigation bar with 1-click show/hide toggles.
     const menuBar = el("nav", "c120-menu-bar");
     menuBar.id = "c120MenuBar";
     menuBar.setAttribute("aria-label", "Menu de seções da aba Hubs");
@@ -131,7 +1233,6 @@
       return sec;
     }
 
-    // 1. Cockpit 120% (TOP & OPEN by default!)
     const cockpitHost = el("div");
     cockpitHost.id = "cockpit120Section";
     const secCockpit = registerSection(
@@ -139,48 +1240,36 @@
       "Cockpit 120% · Prontidão G0→G3, Triagem Top Rotas & Lucro",
       "Dados reais e triagem rápida", true, [cockpitHost]
     );
-
-    // 2. Bases Adquiridas (30 hubs)
     const secBases = registerSection(
       "bases", "🏢 Bases",
       "Bases Adquiridas (Operação nas Rotas & Base Permanente)",
       "Ocultar/mostrar lista de hubs", false,
       [hubsSearchControls, hubsCoverage, hubsCount, hubsGrid]
     );
-
-    // 3. Varredura de Demanda & Pesquisa Histórica
     const secDemand = registerSection(
       "demand", "🔍 Demanda",
       "Varredura Nativa de Demanda & Pesquisa Histórica",
       "Coleta 117k pares e histórico 2020", false,
       [nativeDemand, historicalRoutes]
     );
-
-    // 4. Controle & Métricas de Autonomia
     const secPolicy = registerSection(
       "policy", "⚙️ Política",
-      "Controle de Autonomia & Métricas",
-      "Limites de gasto, pesos e modo", false,
+      "Controle de Autonomia & Métricas (Modo Completo)",
+      "Limites avançados e pesos", false,
       [policyCard, metricsCard]
     );
-
-    // 5. Planejador Auditado & Próxima Aeronave (G0)
     const secPlanner = registerSection(
       "planner", "✈️ Planejador G0",
       "Próxima Aeronave por Base & Planejador Auditado",
       "Prévia auditada e fila de pesquisa", false,
       [recommendationsCard]
     );
-
-    // 6. Novos Hubs & Expansão Externa
     const secExpansion = registerSection(
       "expansion", "🌍 Novos Hubs",
       "Novos Hubs & Expansão Externa",
       "Candidatos externos e custos", false,
       [expansionCard]
     );
-
-    // 7. Base a Confirmar & Diagnósticos
     const secDiag = registerSection(
       "diagnostics", "🛠️ Diagnósticos",
       "Base a Confirmar & Diagnósticos do Jogo",
@@ -188,7 +1277,6 @@
       [unconfirmedCard, sourceProbe, historyProbe]
     );
 
-    // Expand All / Collapse All buttons
     menuBar.appendChild(el("span", "c120-menu-spacer"));
     const btnOpenAll = el("button", "c120-pill-util", "Mostrar tudo");
     btnOpenAll.type = "button";
@@ -199,7 +1287,6 @@
     menuBar.appendChild(btnOpenAll);
     menuBar.appendChild(btnCloseAll);
 
-    // Mount all accordions right after menuBar in clean order.
     let cursor = menuBar;
     for (const sec of [secCockpit, secBases, secDemand, secPolicy, secPlanner, secExpansion, secDiag]) {
       cursor.insertAdjacentElement("afterend", sec.wrap);
@@ -214,10 +1301,14 @@
     header.appendChild(el("h2", "c120-title", "Telemetria Real · Prontidão G0→G3 & Otimizadores"));
 
     const actions = el("div", "c120-actions");
-    const btnRefresh = el("button", "c120-btn", "Atualizar dados");
+    const btnBuyMenu = el("button", "c120-btn c120-btn-primary", "🛒 Comprar / Configurar Aeronave");
+    btnBuyMenu.type = "button";
+    btnBuyMenu.addEventListener("click", () => { location.hash = "#purchase"; });
+    const btnRefresh = el("button", "c120-btn", "↻ Atualizar");
     btnRefresh.type = "button";
     const btnOpt = el("button", "c120-btn", "Tarifas Ótimas: OFF");
     btnOpt.type = "button";
+    actions.appendChild(btnBuyMenu);
     actions.appendChild(btnRefresh);
     actions.appendChild(btnOpt);
     header.appendChild(actions);
@@ -235,7 +1326,6 @@
     lightGrid.id = "c120Lights";
     host.appendChild(lightGrid);
 
-    // Sub-tabs for the 3 rich data tables (prevents vertical bloat!)
     const subtabs = el("div", "c120-subtabs");
     const tabDefs = [
       ["screening", "Top 10 Rotas (Triagem Híbrida)"],
@@ -286,7 +1376,6 @@
       const calibration = cachedCalibration || {};
       const replacement = cachedReplacement || {};
 
-      // 1. Caixa Livre & Hangar
       const cash = readiness.conservative_cash || {};
       const hangar = readiness.hangar || {};
       const cashCard = el("div", "c120-card");
@@ -295,11 +1384,9 @@
       const hangarTxt = typeof hangar.capacity === "number"
         ? " · Hangar " + hangar.occupied + "/" + hangar.capacity + " (" + hangar.free + " livres)"
         : "";
-      cashCard.appendChild(el("div", "c120-card-sub",
-        "Bruto: " + fmtCompact(cash.gross_cash_usd) + hangarTxt));
+      cashCard.appendChild(el("div", "c120-card-sub", "Bruto: " + fmtCompact(cash.gross_cash_usd) + hangarTxt));
       metricGrid.appendChild(cashCard);
 
-      // 2. Frota 24h Observada (real data from routes_registry!)
       const f24 = calibration.fleet_24h || {};
       const fleetCard = el("div", "c120-card");
       fleetCard.appendChild(el("div", "c120-card-label", "Desempenho Real 24h da Frota"));
@@ -311,7 +1398,6 @@
           : (f24.total_relations ? f24.total_relations + " rotas registradas" : "Sem histórico 24h ainda")));
       metricGrid.appendChild(fleetCard);
 
-      // 3. Equipe & Folha Salarial (never disappears after 15 min!)
       const staff = calibration.staff || {};
       const staffCard = el("div", "c120-card");
       staffCard.appendChild(el("div", "c120-card-label", "Equipe & Folha Diária"));
@@ -325,7 +1411,6 @@
           : "Aguardando leitura de pessoal"));
       metricGrid.appendChild(staffCard);
 
-      // 4. Worker & Watchdog Chromium
       const act = readiness.worker_activity || {};
       const health = act.browser_health || {};
       const workerCard = el("div", "c120-card");
@@ -338,7 +1423,6 @@
         + (act.step_elapsed_seconds != null ? " · " + act.step_elapsed_seconds + "s" : "")));
       metricGrid.appendChild(workerCard);
 
-      // 5. Substituição vs. Hangar resumo
       const repCard = el("div", "c120-card");
       repCard.appendChild(el("div", "c120-card-label", "Substituição vs. Hangar"));
       repCard.appendChild(el("div", "c120-card-value",
@@ -385,7 +1469,7 @@
       const table = el("table", "c120-table");
       const thead = el("thead");
       const tr = el("tr");
-      for (const h of ["#", "Rota", "Dist. (km)", "Demanda Y/J/F", "Cabine Y/J/F", "Voos/dia", "Lucro Est./dia", "Evento"]) {
+      for (const h of ["#", "Rota", "Dist. (km)", "Demanda Y/J/F", "Cabine Y/J/F", "Voos/dia", "Lucro Est./dia", "Evento", "Ação"]) {
         tr.appendChild(el("th", "", h));
       }
       thead.appendChild(tr);
@@ -401,6 +1485,12 @@
         line.appendChild(el("td", "", String(row.legs_per_day)));
         line.appendChild(el("td", "", fmtUsd(row.profit_per_day)));
         line.appendChild(el("td", "", row.event_demand_boosted ? "Sim" : "Não"));
+        const tdAct = el("td");
+        const quoteBtn = el("button", "c120-btn c120-btn-sm", "Cotar G3");
+        quoteBtn.type = "button";
+        quoteBtn.addEventListener("click", () => jumpToPurchaseWithRoute(row));
+        tdAct.appendChild(quoteBtn);
+        line.appendChild(tdAct);
         tbody.appendChild(line);
       });
       table.appendChild(tbody);
@@ -482,7 +1572,6 @@
       } catch (_) {
         tabPanels.screening.replaceChildren(el("p", "c120-card-sub", "Não foi possível carregar a triagem de rotas."));
       }
-      // Now that the 60s server screening cache is warm, replacement & cost-index respond instantly!
       fetchJson("/api/fleet/replacement-analysis").then(renderReplacement).catch(() => {
         tabPanels.replacement.replaceChildren(el("p", "c120-card-sub", "Análise de substituição indisponível."));
       });
@@ -495,7 +1584,6 @@
       const now = Date.now();
       if (!force && now - lastLoadAt < 45000) return;
       lastLoadAt = now;
-      // Fast endpoints (<50 ms) render immediately without waiting for SQLite screening!
       fetchJson("/api/investment/readiness").then(renderReadiness).catch(() => {
         summaryText.textContent = "Não foi possível consultar a prontidão G0→G3.";
       });
@@ -506,7 +1594,6 @@
       loadScreeningPipeline();
     }
 
-    // Refresh whenever the user opens the Hubs tab.
     const observer = new MutationObserver(() => {
       if (!hubsView.hidden) refreshAll(false);
     });
@@ -514,9 +1601,15 @@
     if (!hubsView.hidden) refreshAll(true);
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", organizeHubsView);
-  } else {
+  function boot() {
+    enhanceSettingsView();
     organizeHubsView();
+    mountPurchaseView();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
   }
 })();
