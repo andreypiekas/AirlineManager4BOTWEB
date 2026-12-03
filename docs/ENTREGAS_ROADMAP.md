@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Aba `🔐 Conta & Acesso` em Parâmetros e detecção automática de Chat ID do Telegram (`melhorias120-conta-arm64`)
+
+- Implementados `set_telegram()` / `clear_telegram()` em `src/config.py`, `discover_chats()` (`getMe` + `getUpdates`) em `src/notify.py` e os endpoints protegidos `GET /api/account/secrets-status` (sempre mascarado, sem expor senha ou token), `POST /api/account/credentials` (gravação privada `0600` em `secrets.ini` + atualização imediata de `bot.telegram` em memória) e `POST /api/account/telegram-detect-chat` em `src/web.py`.
+- Criada a aba **`🔐 Conta & Acesso`** em `03/ Parâmetros` (`assets/web/js/cockpit120.js`, `assets/web/css/cockpit120.css`, `?v=20261203e` em `assets/web/index.html`) com preenchimento seguro de e-mail/senha do jogo (campo oculto e limpo após salvar), configuração do Bot Token do Telegram, botão **`🔍 Detectar Chat ID pelo bot`** com seleção em 1 clique e botão **`📨 Enviar teste`**.
+- Validado com Ruff limpo, `compileall`, 96 testes pytest (incluindo testes de não-vazamento de senha/token e bloqueio sem `X-AM4`) e Chrome headless real (0 erros de console). Implantada a imagem `airlinemanager4botweb:melhorias120-conta-arm64` somente no serviço `am4bot` do Raspberry Pi (`healthy`, 0 reinícios, SHA-256 conferido em 6 arquivos, mantendo 2 imagens AM4 no Portainer), com confirmação ao vivo de mascaramento de segredos e detecção Telegram.
+
 ## 2026-12-03 — Aba `🏛️ Legado` em Parâmetros, validação real de performance e limpeza de imagens Docker (`melhorias120-legado-arm64`)
 
 - Movidos todos os parâmetros legados/experimentais (`autobuy_aircraft`, `save_for_goal`, `goal_invest`, `goal_model`, `aircraft_model`, `aircraft_max_price`, `experimental_id_batch_depart`) para a nova 6ª aba visual **`🏛️ Legado`** em `03/ Parâmetros` (`assets/web/js/cockpit120.js`, `?v=20261203d` em `assets/web/index.html`), deixando `✈️ Aeronaves`, `⚙️ Opções` e `06/ Compra de Aeronaves` limpos e focados no fluxo atual (mantendo `settings_schema.TABS` intacto para compatibilidade com desktop e `test_interface_v2.py`).

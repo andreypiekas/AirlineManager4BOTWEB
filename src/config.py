@@ -147,6 +147,33 @@ class AppConfig:
                 self._secrets.get("telegram", "chat_id", fallback="").strip(),
             )
 
+    def set_telegram(self, bot_token: str, chat_id: str) -> None:
+        """Persist Telegram bot_token and chat_id atomically in secrets.ini without touching other sections."""
+        token = bot_token.strip()
+        chat = chat_id.strip()
+        with self._lock:
+            if not self._secrets.has_section("telegram"):
+                self._secrets.add_section("telegram")
+            self._secrets.set("telegram", "bot_token", token)
+            self._secrets.set("telegram", "chat_id", chat)
+            paths.write_atomic(self.secrets_file, paths.ini_text(self._secrets), private=True)
+
+    def clear_telegram(self) -> bool:
+        """Remove [telegram] from secrets.ini while preserving login and web token."""
+        with self._lock:
+            removed = self._secrets.remove_section("telegram")
+            if not self.secrets_file.exists():
+                return removed
+            disk = _parser()
+            disk.read(self.secrets_file, encoding="utf-8")
+            disk_removed = disk.remove_section("telegram")
+            if disk_removed:
+                if disk.sections():
+                    paths.write_atomic(self.secrets_file, paths.ini_text(disk), private=True)
+                else:
+                    self.secrets_file.unlink()
+            return removed or disk_removed
+
     def forget_credentials(self) -> bool:
         """Remove the game login from secrets.ini on disk; the Telegram and web tokens stay.
         The in-memory copy is kept for the current run."""

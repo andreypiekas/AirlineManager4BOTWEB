@@ -514,6 +514,42 @@
 .c120-status-msg.ok { color: var(--signal, #c8fc79); }
 .c120-status-msg.err { color: var(--bad, #ff827b); }
 
+/* Account & Telegram Credentials Tab */
+.c120-secret-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.c120-secret-input-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.c120-chat-discover {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong, #3d4d55);
+  background: rgba(11, 16, 20, .55);
+}
+.c120-chat-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.c120-chat-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #26343b);
+  background: var(--panel, #121a20);
+}
+.c120-chat-item strong { color: var(--ink, #eff4ed); font-size: 12.5px; display: block; }
+.c120-chat-item small { color: var(--muted, #899ba0); font-size: 11px; display: block; }
+
 @media (max-width: 960px) {
   .c120-param-grid { grid-template-columns: minmax(0, 1fr); }
   .c120-mode-cards { grid-template-columns: minmax(0, 1fr); }

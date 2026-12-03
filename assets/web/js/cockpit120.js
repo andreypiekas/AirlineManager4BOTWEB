@@ -168,6 +168,7 @@
   function getActiveSettingsTabKey() {
     const active = document.querySelector("#tabs button.on");
     if (!active) return "";
+    if (active.id === "c120AccountTabBtn") return "Conta";
     if (active.id === "c120LegacyTabBtn") return "Legado";
     const txt = (active.textContent || "").trim();
     if (txt.includes("Mercado") || txt.includes("Market")) return "Mercado";
@@ -426,24 +427,379 @@
       }
     }
 
-    function ensureLegacyTabButton() {
+    async function renderAccountTab() {
+      reorganizing = true;
+      try {
+        const tabsBar = document.getElementById("tabs");
+        if (tabsBar) {
+          for (const b of Array.from(tabsBar.querySelectorAll("button"))) {
+            const isAcc = b.id === "c120AccountTabBtn";
+            b.classList.toggle("on", isAcc);
+            b.setAttribute("aria-selected", String(isAcc));
+          }
+        }
+        panel.textContent = "";
+        panel.appendChild(el("p", "c120-card-sub", "Carregando status seguro das credenciais..."));
+        const st = await fetchJson("/api/account/secrets-status");
+
+        const grid = el("div", "c120-param-grid");
+
+        // Security callout
+        const callout = el("div", "c120-param-callout");
+        const left = el("div");
+        left.appendChild(el("strong", "", "🔐 Conta do Jogo & Bot do Telegram (Preenchimento Seguro)"));
+        left.appendChild(el("span", "",
+          "Senhas e tokens são gravados localmente em secrets.ini (permissão privada 0600), nunca aparecem em texto puro após salvos e nunca vão para os logs."));
+        callout.appendChild(left);
+        grid.appendChild(callout);
+
+        // --- Card 1: Game Login (AM4) ---
+        const loginCard = el("section", "c120-param-card");
+        const lHead = el("div", "c120-param-head");
+        const lHeadLeft = el("div");
+        lHeadLeft.appendChild(el("h3", "", "✈️ Conta do Jogo (AM4)"));
+        lHeadLeft.appendChild(el("span", "c120-param-sub", "E-mail e senha usados pelo navegador do bot"));
+        const lBadge = el("span", "c120-badge " + (st.login.has_username && st.login.has_password ? "c120-ok" : "c120-warning"),
+          st.login.has_username && st.login.has_password ? "Configurada ✓" : "Incompleta");
+        lHead.appendChild(lHeadLeft);
+        lHead.appendChild(lBadge);
+        loginCard.appendChild(lHead);
+
+        const lCurrent = el("p", "c120-card-sub",
+          st.login.has_username
+            ? ("Atual: " + st.login.username_masked + " · Senha: " + (st.login.has_password ? "salva ✓ (oculta)" : "não definida"))
+            : "Nenhuma conta salva em secrets.ini ainda.");
+        loginCard.appendChild(lCurrent);
+
+        const lForm = el("form");
+        lForm.setAttribute("autocomplete", "off");
+        const lGrid = el("div", "c120-form-grid");
+        lGrid.style.gridTemplateColumns = "1fr";
+        lGrid.style.marginTop = "10px";
+
+        const userBox = el("div", "c120-field");
+        const userLab = el("label", "", "E-mail ou usuário do Airline Manager 4");
+        userLab.htmlFor = "c120LoginUser";
+        const userInp = el("input");
+        userInp.id = "c120LoginUser";
+        userInp.type = "email";
+        userInp.setAttribute("autocomplete", "username");
+        userInp.placeholder = st.login.has_username
+          ? "Deixe vazio para manter (" + st.login.username_masked + ")"
+          : "seuemail@exemplo.com";
+        userBox.appendChild(userLab);
+        userBox.appendChild(userInp);
+        lGrid.appendChild(userBox);
+
+        const pwdBox = el("div", "c120-field");
+        const pwdLab = el("label", "", "Senha do jogo (oculta)");
+        pwdLab.htmlFor = "c120LoginPwd";
+        const pwdWrap = el("div", "c120-secret-input-wrap");
+        const pwdInp = el("input");
+        pwdInp.id = "c120LoginPwd";
+        pwdInp.type = "password";
+        pwdInp.setAttribute("autocomplete", "new-password");
+        pwdInp.placeholder = st.login.has_password
+          ? "•••••••• (deixe vazio para manter a senha atual)"
+          : "Digite a senha da conta AM4";
+        const pwdEye = el("button", "c120-btn c120-btn-sm", "👁");
+        pwdEye.type = "button";
+        pwdEye.title = "Mostrar/ocultar senha enquanto digita";
+        pwdEye.addEventListener("click", () => {
+          const showing = pwdInp.type === "text";
+          pwdInp.type = showing ? "password" : "text";
+          pwdEye.textContent = showing ? "👁" : "🙈";
+        });
+        pwdWrap.appendChild(pwdInp);
+        pwdWrap.appendChild(pwdEye);
+        pwdBox.appendChild(pwdLab);
+        pwdBox.appendChild(pwdWrap);
+        pwdBox.appendChild(el("small", "", "A senha é apagada do campo imediatamente após salvar."));
+        lGrid.appendChild(pwdBox);
+        lForm.appendChild(lGrid);
+
+        const lActions = el("div", "c120-actions");
+        const btnSaveLogin = el("button", "c120-btn c120-btn-primary", "💾 Salvar conta do jogo");
+        btnSaveLogin.type = "submit";
+        const btnClearLogin = el("button", "c120-btn c120-btn-danger", "🗑️ Esquecer login");
+        btnClearLogin.type = "button";
+        lActions.appendChild(btnSaveLogin);
+        lActions.appendChild(btnClearLogin);
+        lForm.appendChild(lActions);
+        const lMsg = el("div", "c120-status-msg", "");
+        lForm.appendChild(lMsg);
+        loginCard.appendChild(lForm);
+
+        lForm.addEventListener("submit", async ev => {
+          ev.preventDefault();
+          btnSaveLogin.disabled = true;
+          lMsg.className = "c120-status-msg";
+          lMsg.textContent = "Salvando credenciais de forma segura...";
+          try {
+            const res = await postJson("/api/account/credentials", {
+              login: { username: userInp.value.trim(), password: pwdInp.value },
+            });
+            pwdInp.value = "";
+            pwdInp.type = "password";
+            pwdEye.textContent = "👁";
+            userInp.value = "";
+            const nextSt = (res && res.status && res.status.login) || {};
+            lBadge.className = "c120-badge " + (nextSt.has_username && nextSt.has_password ? "c120-ok" : "c120-warning");
+            lBadge.textContent = nextSt.has_username && nextSt.has_password ? "Configurada ✓" : "Incompleta";
+            lCurrent.textContent = nextSt.has_username
+              ? ("Atual: " + nextSt.username_masked + " · Senha: salva ✓ (oculta)")
+              : "Nenhuma conta salva.";
+            lMsg.className = "c120-status-msg ok";
+            lMsg.textContent = res.message || "Conta do jogo salva com segurança!";
+          } catch (err) {
+            lMsg.className = "c120-status-msg err";
+            lMsg.textContent = "Erro: " + err.message;
+          } finally {
+            btnSaveLogin.disabled = false;
+          }
+        });
+
+        btnClearLogin.addEventListener("click", async () => {
+          if (!window.confirm("Remover e-mail e senha do jogo salvos em secrets.ini? (O Telegram e o token do painel serão preservados.)")) {
+            return;
+          }
+          btnClearLogin.disabled = true;
+          try {
+            const res = await postJson("/api/account/credentials", { login: { clear: true } });
+            pwdInp.value = "";
+            userInp.value = "";
+            lBadge.className = "c120-badge c120-warning";
+            lBadge.textContent = "Incompleta";
+            lCurrent.textContent = "Nenhuma conta salva em secrets.ini.";
+            lMsg.className = "c120-status-msg ok";
+            lMsg.textContent = res.message || "Login removido.";
+          } catch (err) {
+            lMsg.className = "c120-status-msg err";
+            lMsg.textContent = "Erro: " + err.message;
+          } finally {
+            btnClearLogin.disabled = false;
+          }
+        });
+
+        // --- Card 2: Telegram Bot Token + Auto-Detect Chat ID ---
+        const tgCard = el("section", "c120-param-card");
+        const tHead = el("div", "c120-param-head");
+        const tHeadLeft = el("div");
+        tHeadLeft.appendChild(el("h3", "", "📨 Bot do Telegram & Chat ID"));
+        tHeadLeft.appendChild(el("span", "c120-param-sub", "Configure o bot e descubra o Chat ID direto por aqui"));
+        const tBadge = el("span", "c120-badge " + (st.telegram.enabled ? "c120-ok" : "c120-warning"),
+          st.telegram.enabled ? "Conectado ✓" : "Pendente");
+        tHead.appendChild(tHeadLeft);
+        tHead.appendChild(tBadge);
+        tgCard.appendChild(tHead);
+
+        const tCurrent = el("p", "c120-card-sub",
+          st.telegram.has_bot_token
+            ? ("Token atual: " + st.telegram.bot_token_masked + " · Chat ID: " + (st.telegram.chat_id || "não definido"))
+            : "Nenhum Bot Token configurado ainda.");
+        tgCard.appendChild(tCurrent);
+
+        const tGrid = el("div", "c120-form-grid");
+        tGrid.style.gridTemplateColumns = "1fr";
+        tGrid.style.marginTop = "10px";
+
+        const tokBox = el("div", "c120-field");
+        const tokLab = el("label", "", "Bot Token (obtido no @BotFather)");
+        tokLab.htmlFor = "c120TgToken";
+        const tokWrap = el("div", "c120-secret-input-wrap");
+        const tokInp = el("input");
+        tokInp.id = "c120TgToken";
+        tokInp.type = "password";
+        tokInp.setAttribute("autocomplete", "off");
+        tokInp.placeholder = st.telegram.has_bot_token
+          ? "•••••••• (deixe vazio para manter o token atual)"
+          : "123456789:ABCdefGHIjklMNOpqrsTUVwxyz";
+        const tokEye = el("button", "c120-btn c120-btn-sm", "👁");
+        tokEye.type = "button";
+        tokEye.title = "Mostrar/ocultar token enquanto cola";
+        tokEye.addEventListener("click", () => {
+          const showing = tokInp.type === "text";
+          tokInp.type = showing ? "password" : "text";
+          tokEye.textContent = showing ? "👁" : "🙈";
+        });
+        tokWrap.appendChild(tokInp);
+        tokWrap.appendChild(tokEye);
+        tokBox.appendChild(tokLab);
+        tokBox.appendChild(tokWrap);
+        tGrid.appendChild(tokBox);
+
+        const chatBox = el("div", "c120-field");
+        const chatLab = el("label", "", "Chat ID (seu usuário ou grupo)");
+        chatLab.htmlFor = "c120TgChatId";
+        const chatInp = el("input");
+        chatInp.id = "c120TgChatId";
+        chatInp.type = "text";
+        chatInp.inputMode = "numeric";
+        chatInp.value = st.telegram.chat_id || "";
+        chatInp.placeholder = "Ex.: 123456789 ou -1001234567890";
+        chatBox.appendChild(chatLab);
+        chatBox.appendChild(chatInp);
+        tGrid.appendChild(chatBox);
+        tgCard.appendChild(tGrid);
+
+        // Chat ID Auto-Discovery Box
+        const discoverBox = el("div", "c120-chat-discover");
+        discoverBox.appendChild(el("strong", "", "🔍 Não sabe o Chat ID? Descubra pelo próprio bot:"));
+        discoverBox.appendChild(el("p", "c120-card-sub",
+          "1) Cole o Bot Token acima (ou use o já salvo). 2) Abra o Telegram e envie /start ou «oi» para o seu bot. 3) Clique no botão abaixo."));
+        const btnDetect = el("button", "c120-btn", "🔍 Detectar Chat ID pelo bot");
+        btnDetect.type = "button";
+        btnDetect.style.marginTop = "8px";
+        discoverBox.appendChild(btnDetect);
+        const detectMsg = el("div", "c120-status-msg", "");
+        discoverBox.appendChild(detectMsg);
+        const chatList = el("div", "c120-chat-list");
+        discoverBox.appendChild(chatList);
+        tgCard.appendChild(discoverBox);
+
+        btnDetect.addEventListener("click", async () => {
+          btnDetect.disabled = true;
+          detectMsg.className = "c120-status-msg";
+          detectMsg.textContent = "Consultando mensagens recentes no Telegram...";
+          chatList.replaceChildren();
+          try {
+            const res = await postJson("/api/account/telegram-detect-chat", {
+              bot_token: tokInp.value.trim(),
+            });
+            detectMsg.className = "c120-status-msg ok";
+            detectMsg.textContent = res.message || "Consulta concluída.";
+            const chats = res.chats || [];
+            if (chats.length === 1) {
+              chatInp.value = chats[0].chat_id;
+            }
+            for (const c of chats) {
+              const item = el("div", "c120-chat-item");
+              const info = el("div");
+              info.appendChild(el("strong", "", c.label + " · ID " + c.chat_id));
+              info.appendChild(el("small", "",
+                "Tipo: " + c.type
+                + (c.username ? " · @" + c.username : "")
+                + (c.last_text ? " · Última: «" + c.last_text + "»" : "")));
+              const useBtn = el("button", "c120-btn c120-btn-primary c120-btn-sm", "Usar este ID");
+              useBtn.type = "button";
+              useBtn.addEventListener("click", () => {
+                chatInp.value = c.chat_id;
+                detectMsg.className = "c120-status-msg ok";
+                detectMsg.textContent = "Chat ID " + c.chat_id + " preenchido! Agora clique em «Salvar Telegram».";
+              });
+              item.appendChild(info);
+              item.appendChild(useBtn);
+              chatList.appendChild(item);
+            }
+          } catch (err) {
+            detectMsg.className = "c120-status-msg err";
+            detectMsg.textContent = err.message;
+          } finally {
+            btnDetect.disabled = false;
+          }
+        });
+
+        const tActions = el("div", "c120-actions");
+        const btnSaveTg = el("button", "c120-btn c120-btn-primary", "💾 Salvar Telegram");
+        btnSaveTg.type = "button";
+        const btnTestTg = el("button", "c120-btn", "📨 Enviar teste");
+        btnTestTg.type = "button";
+        tActions.appendChild(btnSaveTg);
+        tActions.appendChild(btnTestTg);
+        tgCard.appendChild(tActions);
+        const tMsg = el("div", "c120-status-msg", "");
+        tgCard.appendChild(tMsg);
+
+        btnSaveTg.addEventListener("click", async () => {
+          btnSaveTg.disabled = true;
+          tMsg.className = "c120-status-msg";
+          tMsg.textContent = "Salvando configuração do Telegram...";
+          try {
+            const res = await postJson("/api/account/credentials", {
+              telegram: { bot_token: tokInp.value.trim(), chat_id: chatInp.value.trim() },
+            });
+            tokInp.value = "";
+            tokInp.type = "password";
+            tokEye.textContent = "👁";
+            const nextTg = (res && res.status && res.status.telegram) || {};
+            tBadge.className = "c120-badge " + (nextTg.enabled ? "c120-ok" : "c120-warning");
+            tBadge.textContent = nextTg.enabled ? "Conectado ✓" : "Pendente";
+            tCurrent.textContent = nextTg.has_bot_token
+              ? ("Token atual: " + nextTg.bot_token_masked + " · Chat ID: " + (nextTg.chat_id || "não definido"))
+              : "Nenhum Bot Token configurado.";
+            tMsg.className = "c120-status-msg ok";
+            tMsg.textContent = res.message || "Telegram salvo! Você já pode clicar em Enviar teste.";
+          } catch (err) {
+            tMsg.className = "c120-status-msg err";
+            tMsg.textContent = "Erro: " + err.message;
+          } finally {
+            btnSaveTg.disabled = false;
+          }
+        });
+
+        btnTestTg.addEventListener("click", async () => {
+          btnTestTg.disabled = true;
+          tMsg.className = "c120-status-msg";
+          tMsg.textContent = "Enviando mensagem de teste ao Telegram...";
+          try {
+            const res = await postJson("/api/control", { action: "telegram_test" });
+            tMsg.className = "c120-status-msg " + (res.ok ? "ok" : "err");
+            tMsg.textContent = res.message || "Teste enviado.";
+          } catch (err) {
+            tMsg.className = "c120-status-msg err";
+            tMsg.textContent = "Erro ao testar: " + err.message;
+          } finally {
+            btnTestTg.disabled = false;
+          }
+        });
+
+        grid.appendChild(loginCard);
+        grid.appendChild(tgCard);
+
+        panel.textContent = "";
+        panel.appendChild(grid);
+        panel.dataset.c120Organized = "1";
+        if (searchInput) {
+          searchInput.value = "";
+          if (countLabel) countLabel.textContent = "Credenciais e acesso seguro";
+        }
+      } catch (err) {
+        panel.textContent = "";
+        panel.appendChild(el("p", "c120-status-msg err", "Erro ao carregar aba Conta & Acesso: " + err.message));
+      } finally {
+        reorganizing = false;
+      }
+    }
+
+    function ensureExtraTabButtons() {
       const tabsBar = document.getElementById("tabs");
-      if (!tabsBar || document.getElementById("c120LegacyTabBtn")) return;
-      const btn = el("button", "", "🏛️ Legado");
-      btn.type = "button";
-      btn.id = "c120LegacyTabBtn";
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", "false");
-      btn.addEventListener("click", () => { renderLegacyTab(); });
-      tabsBar.appendChild(btn);
+      if (!tabsBar) return;
+      if (!document.getElementById("c120AccountTabBtn")) {
+        const accBtn = el("button", "", "🔐 Conta & Acesso");
+        accBtn.type = "button";
+        accBtn.id = "c120AccountTabBtn";
+        accBtn.setAttribute("role", "tab");
+        accBtn.setAttribute("aria-selected", "false");
+        accBtn.addEventListener("click", () => { renderAccountTab(); });
+        tabsBar.appendChild(accBtn);
+      }
+      if (!document.getElementById("c120LegacyTabBtn")) {
+        const btn = el("button", "", "🏛️ Legado");
+        btn.type = "button";
+        btn.id = "c120LegacyTabBtn";
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", "false");
+        btn.addEventListener("click", () => { renderLegacyTab(); });
+        tabsBar.appendChild(btn);
+      }
     }
 
     function reorganizePanel() {
-      ensureLegacyTabButton();
+      ensureExtraTabButtons();
       if (reorganizing) return;
       if (panel.dataset.c120Organized === "1") return;
       const tabKey = getActiveSettingsTabKey();
-      if (tabKey === "Legado") return;
+      if (tabKey === "Legado" || tabKey === "Conta") return;
       const groupDefs = PARAM_GROUPS[tabKey];
       if (!groupDefs) return;
 
@@ -569,7 +925,7 @@
 
     const tabsEl = document.getElementById("tabs");
     if (tabsEl) {
-      const tabsObs = new MutationObserver(() => ensureLegacyTabButton());
+      const tabsObs = new MutationObserver(() => ensureExtraTabButtons());
       tabsObs.observe(tabsEl, { childList: true });
     }
 

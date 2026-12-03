@@ -1334,6 +1334,141 @@ class WebDashboard:
             return True, t("Fechando ...")
         return False, t("Ação desconhecida.")
 
+    @staticmethod
+    def _mask_email(username: str) -> str:
+        clean = (username or "").strip()
+        if not clean:
+            return ""
+        if "@" in clean:
+            local, domain = clean.split("@", 1)
+            head = local[:2] if len(local) > 2 else local[:1]
+            return f"{head}***@{domain}"
+        return (clean[:2] + "***") if len(clean) > 2 else "***"
+
+    @staticmethod
+    def _mask_token(token: str) -> str:
+        clean = (token or "").strip()
+        if not clean:
+            return ""
+        if len(clean) <= 10:
+            return "***"
+        return f"{clean[:6]}***{clean[-4:]}"
+
+    def account_secrets_status(self) -> dict:
+        """Return strictly masked status of login & Telegram secrets (never returns raw passwords/tokens)."""
+        self.cfg.reload_secrets()
+        user, pwd = self.cfg.credentials
+        bot_token, chat_id = self.cfg.telegram
+        return {
+            "login": {
+                "has_username": bool(user),
+                "username_masked": self._mask_email(user),
+                "has_password": bool(pwd),
+            },
+            "telegram": {
+                "has_bot_token": bool(bot_token),
+                "bot_token_masked": self._mask_token(bot_token),
+                "chat_id": chat_id,
+                "enabled": bool(bot_token and chat_id),
+            },
+            "web_token_configured": bool(self.cfg.web_token),
+        }
+
+    def update_account_credentials(self, payload: dict) -> tuple[int, dict]:
+        """Securely save game login and/or Telegram credentials to secrets.ini (0600, never logged)."""
+        if not isinstance(payload, dict) or not ({"login", "telegram"} & set(payload)):
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Informe dados de conta (login) ou Telegram."}
+
+        self.cfg.reload_secrets()
+        updated_parts: list[str] = []
+
+        if "login" in payload:
+            login = payload["login"]
+            if not isinstance(login, dict):
+                return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Bloco de login inválido."}
+            if login.get("clear") is True:
+                self.cfg.forget_credentials()
+                updated_parts.append("login do jogo removido")
+            else:
+                cur_user, cur_pwd = self.cfg.credentials
+                raw_user = str(login.get("username") or "").strip()
+                raw_pwd = str(login.get("password") or "")
+                new_user = raw_user or cur_user
+                new_pwd = raw_pwd if raw_pwd else cur_pwd
+                if not new_user:
+                    return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Informe o e-mail/usuário do jogo."}
+                if len(new_user) > 160 or "\n" in new_user or "\r" in new_user:
+                    return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "E-mail/usuário inválido."}
+                if not new_pwd:
+                    return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Informe a senha do jogo."}
+                if len(new_pwd) > 256 or "\n" in new_pwd or "\r" in new_pwd:
+                    return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Senha inválida."}
+                self.cfg.set_credentials(new_user, new_pwd, persist=True)
+                updated_parts.append("conta do jogo salva")
+
+        if "telegram" in payload:
+            tg = payload["telegram"]
+            if not isinstance(tg, dict):
+                return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Bloco do Telegram inválido."}
+            if tg.get("clear") is True:
+                self.cfg.clear_telegram()
+                if hasattr(self.bot, "telegram"):
+                    self.bot.telegram.token = ""
+                    self.bot.telegram.chat_id = ""
+                updated_parts.append("Telegram removido")
+            else:
+                cur_tok, cur_chat = self.cfg.telegram
+                raw_tok = str(tg.get("bot_token") or "").strip()
+                raw_chat = str(tg.get("chat_id") or "").strip()
+                new_tok = raw_tok or cur_tok
+                new_chat = raw_chat if "chat_id" in tg else cur_chat
+                if new_tok and not re.fullmatch(r"[0-9]{5,16}:[A-Za-z0-9_-]{20,80}", new_tok):
+                    return HTTPStatus.BAD_REQUEST, {
+                        "ok": False,
+                        "message": "Formato de Bot Token inválido (esperado: 123456789:ABC... do @BotFather).",
+                    }
+                if new_chat and not re.fullmatch(r"-?[0-9]{4,20}", new_chat):
+                    return HTTPStatus.BAD_REQUEST, {
+                        "ok": False,
+                        "message": "Chat ID inválido (use apenas números, opcionalmente iniciando com '-').",
+                    }
+                if not new_tok and not new_chat:
+                    return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "Informe o Bot Token e/ou Chat ID do Telegram."}
+                self.cfg.set_telegram(new_tok, new_chat)
+                if hasattr(self.bot, "telegram"):
+                    self.bot.telegram.token = new_tok
+                    self.bot.telegram.chat_id = new_chat
+                updated_parts.append("Telegram salvo")
+
+        log.info("Credenciais atualizadas pelo painel web (%s).", ", ".join(updated_parts))
+        return HTTPStatus.OK, {
+            "ok": True,
+            "message": "Credenciais atualizadas: " + ", ".join(updated_parts) + ".",
+            "status": self.account_secrets_status(),
+        }
+
+    def detect_telegram_chat(self, payload: dict) -> tuple[int, dict]:
+        """Discover Telegram chat IDs via getMe + getUpdates using supplied or saved bot token."""
+        from notify import discover_chats
+
+        self.cfg.reload_secrets()
+        raw_tok = str((payload or {}).get("bot_token") or "").strip()
+        token = raw_tok or self.cfg.telegram[0]
+        if not token:
+            return HTTPStatus.BAD_REQUEST, {
+                "ok": False,
+                "message": "Informe o Bot Token do @BotFather antes de detectar o Chat ID.",
+                "chats": [],
+            }
+        if not re.fullmatch(r"[0-9]{5,16}:[A-Za-z0-9_-]{20,80}", token):
+            return HTTPStatus.BAD_REQUEST, {
+                "ok": False,
+                "message": "Formato de Bot Token inválido (esperado: 123456789:ABC... do @BotFather).",
+                "chats": [],
+            }
+        ok, data = discover_chats(token)
+        return (HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST), {"ok": ok, **data}
+
     # ------------------------------------------------------------------ HTTP
     def _handler(self):
         dashboard = self
@@ -1439,6 +1574,8 @@ class WebDashboard:
                     return self._json({"lines": dashboard.buffer.since(since)})
                 if url.path == "/api/settings":
                     return self._json(dashboard.settings())
+                if url.path == "/api/account/secrets-status":
+                    return self._json(dashboard.account_secrets_status())
                 if url.path == "/api/investment/policy":
                     return self._json(dashboard.investment_settings())
                 if url.path == "/api/research/historical":
@@ -1526,6 +1663,7 @@ class WebDashboard:
                 protected_action = path in (
                     "/api/investment/policy", "/api/investment/stop", "/api/investment/approve",
                     "/api/research/demand/request",
+                    "/api/account/credentials", "/api/account/telegram-detect-chat",
                 )
                 if (not self._allowed(require_token=admin_probe,
                                       allow_query_token=not (admin_probe or protected_action))
@@ -1576,6 +1714,12 @@ class WebDashboard:
                     ok, message = dashboard.stop_investment()
                 elif path == "/api/investment/approve":
                     status, report = dashboard.approve_investment_token(payload)
+                    return self._json(report, status)
+                elif path == "/api/account/credentials":
+                    status, report = dashboard.update_account_credentials(payload)
+                    return self._json(report, status)
+                elif path == "/api/account/telegram-detect-chat":
+                    status, report = dashboard.detect_telegram_chat(payload)
                     return self._json(report, status)
                 elif path == "/api/routes":
                     ok, message = dashboard.update_routes(payload)

@@ -696,3 +696,93 @@ def test_web_investment_orders_and_assisted_order_prepare(isolated_profile):
         assert order_payload["plan"]["checkout_cost"] == 216929503
     finally:
         dash.stop()
+
+
+def test_account_credentials_and_telegram_chat_discovery(isolated_profile, monkeypatch):
+    import notify
+
+    isolated_profile.secrets.write_text("[web]\ntoken = tok99999\n", encoding="utf-8")
+    cfg = AppConfig()
+    cfg.set("web", "host", "127.0.0.1")
+    cfg.set("web", "port", "0")
+    bot = Bot(cfg)
+    dash = WebDashboard(bot, cfg, LogBuffer())
+    dash.start()
+    try:
+        port = dash.server.server_port
+        base = f"http://127.0.0.1:{port}"
+        headers = {"X-Token": "tok99999", "X-AM4": "1", "Content-Type": "application/json"}
+
+        # 1. Save login + Telegram credentials securely
+        raw_token = "123456789:ABCDEFghijklmnopqrstuvwxyz12345"
+        save_req = urllib.request.Request(
+            base + "/api/account/credentials",
+            data=json.dumps({
+                "login": {"username": "pilot@example.com", "password": "SuperSecretPassword!"},
+                "telegram": {"bot_token": raw_token, "chat_id": "987654321"},
+            }).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(save_req, timeout=5) as resp:
+            assert resp.status == 200
+            saved = json.loads(resp.read().decode("utf-8"))
+        assert saved["ok"] is True
+
+        # 2. GET status must NEVER expose raw password or raw bot token!
+        st_req = urllib.request.Request(base + "/api/account/secrets-status", headers=headers)
+        with urllib.request.urlopen(st_req, timeout=5) as resp:
+            raw_body = resp.read().decode("utf-8")
+            assert resp.status == 200
+        assert "SuperSecretPassword!" not in raw_body
+        assert raw_token not in raw_body
+        st = json.loads(raw_body)
+        assert st["login"]["has_username"] is True and st["login"]["has_password"] is True
+        assert st["login"]["username_masked"] == "pi***@example.com"
+        assert st["telegram"]["enabled"] is True and st["telegram"]["chat_id"] == "987654321"
+        assert bot.telegram.token == raw_token and bot.telegram.chat_id == "987654321"
+
+        # 3. Updating only username preserves existing password
+        upd_req = urllib.request.Request(
+            base + "/api/account/credentials",
+            data=json.dumps({"login": {"username": "captain@example.com", "password": ""}}).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(upd_req, timeout=5) as resp:
+            assert resp.status == 200
+        assert cfg.credentials == ("captain@example.com", "SuperSecretPassword!")
+
+        # 4. Detect Telegram chat ID via mocked discover_chats (no real network call)
+        monkeypatch.setattr(
+            notify, "discover_chats",
+            lambda tok: (True, {
+                "bot_username": "am4_test_bot",
+                "bot_name": "AM4 Test",
+                "chats": [{"chat_id": "555111222", "label": "Andrey", "type": "private", "username": "andrey", "last_text": "/start"}],
+                "message": "1 conversa(s) encontrada(s) no bot @am4_test_bot.",
+            }),
+        )
+        det_req = urllib.request.Request(
+            base + "/api/account/telegram-detect-chat",
+            data=json.dumps({"bot_token": ""}).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(det_req, timeout=5) as resp:
+            assert resp.status == 200
+            det = json.loads(resp.read().decode("utf-8"))
+        assert det["ok"] is True and det["chats"][0]["chat_id"] == "555111222"
+
+        # 5. Missing X-AM4 header must be rejected with 403
+        bad_req = urllib.request.Request(
+            base + "/api/account/credentials",
+            data=json.dumps({"login": {"clear": True}}).encode("utf-8"),
+            headers={"X-Token": "tok99999", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(bad_req, timeout=5)
+        assert exc.value.code == 403
+    finally:
+        dash.stop()

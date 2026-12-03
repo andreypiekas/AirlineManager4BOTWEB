@@ -1,5 +1,18 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Aba segura `🔐 Conta & Acesso` em Parâmetros + detecção automática de Chat ID do Telegram (`melhorias120-conta-arm64`)
+
+- **Backend seguro de credenciais (`src/config.py`, `src/notify.py`, `src/web.py`):**
+  - `AppConfig`: adicionados `set_telegram(bot_token, chat_id)` e `clear_telegram()` com escrita atômica privada (`0600`) em `secrets.ini`, preservando `[login]` e `[web]`.
+  - `notify.py`: adicionado `discover_chats(token)` (stdlib `urllib`, `getMe` + `getUpdates`) que descobre as conversas recentes do bot do Telegram e retorna lista de `chat_id`s com nome/tipo/@username sem expor o token.
+  - `web.py`: criados `GET /api/account/secrets-status` (retorna apenas status mascarado — nunca senha ou token em texto puro), `POST /api/account/credentials` (protegido por `X-AM4: 1` e token/cookie, preserva senha/token existente se deixados vazios, atualiza `bot.telegram` em memória sem reiniciar) e `POST /api/account/telegram-detect-chat`.
+- **Nova aba `🔐 Conta & Acesso` em `03/ Parâmetros` (`assets/web/js/cockpit120.js`, `assets/web/css/cockpit120.css`, `assets/web/index.html`):**
+  - Card **Conta do Jogo (AM4)** com e-mail, campo de senha oculta (`type="password"`, `autocomplete="new-password"`, botão `👁` opcional e limpeza imediata do campo após salvar) e botão `Esquecer login`.
+  - Card **Bot do Telegram & Chat ID** com Bot Token oculto, campo Chat ID, assistente **`🔍 Detectar Chat ID pelo bot`** (com botão `Usar este ID` em cada conversa encontrada), `Salvar Telegram` e `Enviar teste`.
+- **Validação local (96 testes pytest + Ruff + Chrome headless) e implantação no Raspberry Pi (`airlinemanager4botweb:melhorias120-conta-arm64`):**
+  - Chrome headless validou as 7 abas de Parâmetros, salvamento seguro da conta do jogo com limpeza automática da senha e 0 erros de console JS.
+  - Implantada somente no serviço `am4bot` (`healthy`, 0 reinícios, SHA-256 conferido em 6 arquivos), removida a imagem sobressalente antiga (mantendo exatamente 2 imagens AM4 no Portainer) e validados ao vivo `GET /api/account/secrets-status` (sem vazamento) e `POST /api/account/telegram-detect-chat`.
+
 ## 2026-12-03 — Aba dedicada `🏛️ Legado` em Parâmetros, validação real de performance e limpeza de imagens Docker (`melhorias120-legado-arm64`)
 
 - **Separação completa do fluxo legado (`assets/web/js/cockpit120.js`, `assets/web/index.html`):**
