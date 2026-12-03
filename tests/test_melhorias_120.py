@@ -671,6 +671,11 @@ def test_web_investment_orders_and_assisted_order_prepare(isolated_profile):
             orders = json.loads(resp.read().decode("utf-8"))
         assert orders["company_id"] == "123456"
         assert orders["catalog_models"][0]["id"] == "2"
+        assert orders["usage_24h"] == {
+            "acquired_count": 0,
+            "spent_usd": 0,
+            "awaiting_delivery_count": 0,
+        }
 
         prep_req = urllib.request.Request(
             base + "/api/admin/assisted-order-prepare",

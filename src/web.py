@@ -1080,8 +1080,9 @@ class WebDashboard:
             str(m.get("id")): str(m.get("name"))
             for m in market if isinstance(m, dict) and m.get("id") and m.get("name")
         }
-        existing = InvestmentJournal.read_existing()
+        existing = InvestmentJournal.read_existing(since=time.time() - 86400)
         intents_raw = list(existing.get("intents") or [])
+        period_usage = existing.get("period_usage") if isinstance(existing.get("period_usage"), dict) else {}
         journal_db = paths.current().data / "investment_journal.sqlite3"
         journal_reader = InvestmentJournal(profile_id=profile_id) if journal_db.is_file() else None
         orders = []
@@ -1166,6 +1167,11 @@ class WebDashboard:
             "profile_id": profile_id,
             "company_id": company_id,
             "cash_reserve": self.cfg.get_int("settings", "cash_reserve", 100000),
+            "usage_24h": {
+                "acquired_count": int(period_usage.get("acquisition_count") or 0),
+                "spent_usd": int(period_usage.get("estimated_exposure") or 0),
+                "awaiting_delivery_count": len(awaiting),
+            },
             "orders": orders,
             "awaiting_delivery": awaiting,
             "catalog_models": catalog_models[:60],

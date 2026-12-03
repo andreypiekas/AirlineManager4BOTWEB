@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Contador real de aquisições 24h (`Adquiridas (24h): X / Máx`) em Compra de Aeronaves
+
+- Atualizado `GET /api/investment/orders` em `src/web.py` para incluir `usage_24h` (`acquired_count`, `spent_usd`, `awaiting_delivery_count`) calculado a partir de `InvestmentJournal.read_existing(since=time.time() - 86400)`.
+- Atualizado o card **Política de Compra** em `assets/web/js/cockpit120.js` (`?v=20261203g` em `assets/web/index.html`) para mostrar `Adquiridas (24h): X / Y`, badge `Auto: ON/OFF` e o gasto acumulado nas últimas 24h.
+- Validado com `node --check`, `ruff check`, `compileall`, 30 testes pytest (`tests/test_melhorias_120.py`, `test_interface_v2.py`, `test_compact_layout.py`, `test_settings_workspace.py`) e E2E em Chrome headless real.
+
 ## 2026-12-03 — Redesign da UI Web para Avionics / EFB (Escuro & Claro), ícones SVG e Paleta `Ctrl+K`
 
 - Reformulado o sistema visual do painel web (`assets/web/css/cockpit120.css`, `assets/web/js/cockpit120.js`, `?v=20261203f` em `assets/web/index.html`) seguindo estética **Avionics / EFB (Airbus & ForeFlight)**: grafite fosco sem grade de fundo, linhas estruturais de 1 px, eliminação do bloco neon verde-ácido do saldo, indicadores segmentados estilo EICAS, switches em pílula e cabeçalho operacional compacto.

@@ -1402,8 +1402,35 @@
       const c3 = el("div", "c120-card");
       c3.appendChild(el("div", "c120-card-label", "Política de Compra"));
       c3.appendChild(el("div", "c120-card-value", modeLabels[pol.mode] || "—"));
+      const usage24h = (ordersData && ordersData.usage_24h) || {};
+      const acq24h = typeof usage24h.acquired_count === "number" ? usage24h.acquired_count : 0;
+      const spent24h = typeof usage24h.spent_usd === "number" ? usage24h.spent_usd : 0;
+      const maxAcq = typeof pol.max_acquisitions_per_day === "number" ? pol.max_acquisitions_per_day : null;
+      const atLimit = maxAcq != null && maxAcq > 0 && acq24h >= maxAcq;
+      const b3Row = el("div");
+      b3Row.style.display = "flex";
+      b3Row.style.flexWrap = "wrap";
+      b3Row.style.gap = "6px";
+      b3Row.style.marginTop = "6px";
+      const acqBadge = el(
+        "span",
+        "c120-badge " + (atLimit ? "c120-warning" : (acq24h > 0 ? "c120-ok" : "c120-warning")),
+        "Adquiridas (24h): " + acq24h + " / " + (maxAcq == null ? "—" : maxAcq)
+      );
+      if (!atLimit && acq24h === 0) acqBadge.className = "c120-badge c120-ok";
+      b3Row.appendChild(acqBadge);
+      const autoActive = Boolean(pol.auto_buy_aircraft && pol.execution_available);
+      b3Row.appendChild(el(
+        "span",
+        "c120-badge " + (autoActive ? "c120-ok" : "c120-blocked"),
+        autoActive ? "Auto: ON" : "Auto: OFF"
+      ));
+      c3.appendChild(b3Row);
+      const dailyCap = pol.max_daily_spend || pol.max_single_investment;
       c3.appendChild(el("div", "c120-card-sub",
-        "Teto: " + fmtCompact(pol.max_single_investment) + " · Máx. " + (pol.max_acquisitions_per_day ?? "—") + "/24h"));
+        spent24h > 0
+          ? ("Gasto 24h: " + fmtCompact(spent24h) + " / " + fmtCompact(dailyCap) + " · Teto/un.: " + fmtCompact(pol.max_single_investment))
+          : ("Teto: " + fmtCompact(pol.max_single_investment) + " · Gasto 24h: US$ 0")));
       kpiGrid.appendChild(c3);
 
       const c4 = el("div", "c120-card");

@@ -1,5 +1,11 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Contador de aquisições 24h (`X / Máx`) e gasto 24h no card Política de Compra
+
+- **`src/web.py` (`GET /api/investment/orders`):** passou a consultar `InvestmentJournal.read_existing(since=time.time() - 86400)` e retornar o bloco `usage_24h` (`acquired_count`, `spent_usd`, `awaiting_delivery_count`).
+- **`assets/web/js/cockpit120.js` (`#purchaseView`, `?v=20261203g`):** card **Política de Compra** agora exibe explicitamente **`Adquiridas (24h): X / Y`**, badge **`Auto: ON / OFF`** e **`Gasto 24h: US$ ... / US$ ...`** junto ao teto unitário.
+- **Validação:** `node --check`, `ruff check`, `compileall`, 30 testes pytest (incluindo `usage_24h` em `tests/test_melhorias_120.py`) e E2E em Chrome headless real aprovados.
+
 ## 2026-12-03 — Redesign da UI Web: Sistema Visual Avionics / EFB (Cabine Escuro & Despacho Claro)
 
 - **Nova identidade visual Avionics / EFB (`assets/web/css/cockpit120.css`, `assets/web/index.html` `?v=20261203f`):**
