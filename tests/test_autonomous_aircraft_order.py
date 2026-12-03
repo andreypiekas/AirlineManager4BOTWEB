@@ -198,15 +198,15 @@ def test_g4_resolve_helpers_and_event_rejection(isolated_g4, monkeypatch):
     assert g4.match_delivery_hub_id("2499", [{"id": "24154254", "label": "Dubai (DXB)"}]) == "24154254"
     assert g4.match_delivery_hub_id("2499", [{"id": "1", "label": "London (LHR)"}]) is None
 
-    # Live observation has demand_event_warning=True -> MUST be rejected!
-    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=30: {
+    # Live observation has event_demand_boosted=True (real validated_detail schema) -> MUST be rejected!
+    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=45: {
         "routes": [{
             "origin_id": "2499", "destination_id": "3939", "status": "observed",
             "detail": {
                 "observed_aircraft_on_route": 0,
-                "demand_event_warning": True,
-                "daily_demand": {"y": 926, "j": 596, "f": 463},
-                "distance_km": 4760, "runway_ft": 14764,
+                "event_demand_boosted": True,
+                "observed_daily_demand": {"y": 926, "j": 596, "f": 463},
+                "origin_runway_ft": 13124, "destination_runway_ft": 14764,
             },
         }]
     })
@@ -221,14 +221,14 @@ def test_g4_dry_run_and_full_autonomous_execution(isolated_g4, monkeypatch):
     cfg = AppConfig()
     _enable_g4(cfg)
 
-    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=30: {
+    # Real validated_detail schema: no event_demand_boosted key when clean, observed_daily_demand & *_runway_ft.
+    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=45: {
         "routes": [{
             "origin_id": "2499", "destination_id": "3939", "status": "observed",
             "detail": {
                 "observed_aircraft_on_route": 0,
-                "demand_event_warning": False,
-                "daily_demand": {"y": 926, "j": 596, "f": 463},
-                "distance_km": 4760, "runway_ft": 14764,
+                "observed_daily_demand": {"y": 926, "j": 596, "f": 463},
+                "origin_runway_ft": 13124, "destination_runway_ft": 14764,
             },
         }]
     })

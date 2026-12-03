@@ -467,6 +467,10 @@ def evaluate_and_execute_autonomous_aircraft(
         )
 
     # 6. Stage-2 live game revalidation of top 3 candidates
+    cand_by_pair = {
+        (str(c["origin_id"]), str(c["destination_id"])): c
+        for c in candidates
+    }
     req_routes = RouteObservationRequest.from_payload({
         "routes": [
             {
@@ -477,7 +481,7 @@ def evaluate_and_execute_autonomous_aircraft(
             for c in candidates
         ]
     })
-    obs = observe_routes(bot, req_routes, budget_seconds=30)
+    obs = observe_routes(bot, req_routes, budget_seconds=45)
     live_winner = None
     for row in obs.get("routes") or ():
         if row.get("status") != "observed":
@@ -485,16 +489,19 @@ def evaluate_and_execute_autonomous_aircraft(
         detail = row.get("detail") or {}
         if detail.get("observed_aircraft_on_route") != 0:
             continue
-        if detail.get("demand_event_warning") is not False:
+        if detail.get("event_demand_boosted") is True or detail.get("demand_event_warning") is True:
             continue
-        dem = detail.get("daily_demand") or {}
+        dem = detail.get("observed_daily_demand") or detail.get("daily_demand") or {}
         if not all(isinstance(dem.get(k), int) and dem[k] >= 0 for k in ("y", "j", "f")):
             continue
-        dist_km = float(detail.get("distance_km") or 0)
-        runway_ft = int(detail.get("runway_ft") or 0)
+        cand = cand_by_pair.get((str(row["origin_id"]), str(row["destination_id"]))) or {}
+        dist_km = float(detail.get("distance_km") or cand.get("distance_km") or 0)
+        dest_rw = int(detail.get("destination_runway_ft") or detail.get("runway_ft") or 0)
+        orig_rw = int(detail.get("origin_runway_ft") or dest_rw)
+        model_rw = int(model.get("runway") or 0)
         if dist_km <= 0 or dist_km > float(model.get("range") or 0):
             continue
-        if runway_ft < int(model.get("runway") or 0):
+        if dest_rw < model_rw or orig_rw < model_rw:
             continue
         est = estimate_route(
             _LiveRouteCandidate(distance=dist_km, y=dem["y"], j=dem["j"], f=dem["f"]),
@@ -563,6 +570,13 @@ def evaluate_and_execute_autonomous_aircraft(
         or hub_opts_res.get("company_id")
         or getattr(bot, "_observation_company_id", None)
     )
+    if not company_id and hasattr(bot, "_verify_observation_company"):
+        try:
+            bot._require_observation_session()
+            bot._verify_observation_company()
+            company_id = getattr(bot, "_observation_company_id", None)
+        except Exception:  # noqa: BLE001 - fail closed below if company_id still missing
+            pass
     if (not isinstance(quote, Mapping) or quote.get("order_control_available") is not True
             or type(checkout_cost) is not int or checkout_cost <= 0 or not company_id):
         return _save_autonomous_status(
