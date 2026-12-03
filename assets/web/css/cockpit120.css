@@ -1,31 +1,103 @@
-/* AM/04 Cockpit 120% — modular stylesheet for G0->G3 readiness, screening & fleet intelligence */
-.c120-section {
-  margin-top: 22px;
-  padding: 18px 20px;
-  background: var(--panel, #121a20);
-  border: 1px solid var(--border, #26343b);
+/* AM/04 Cockpit 120% & Hubs Collapsible Navigation */
+.c120-menu-bar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  margin: 12px 0 14px;
+  background: rgba(13, 21, 25, .96);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-strong, #3d4d55);
   border-radius: 10px;
 }
+.c120-pill {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #26343b);
+  background: var(--panel, #121a20);
+  color: var(--muted, #899ba0);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.c120-pill:hover {
+  border-color: var(--aqua, #76e8df);
+  color: var(--ink, #eff4ed);
+}
+.c120-pill.is-open {
+  background: rgba(200, 252, 121, .14);
+  border-color: var(--signal, #c8fc79);
+  color: var(--signal, #c8fc79);
+}
+.c120-menu-spacer { flex: 1 1 auto; }
+.c120-pill-util {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #26343b);
+  background: transparent;
+  color: var(--muted, #899ba0);
+  font-size: 11px;
+}
+.c120-pill-util:hover {
+  border-color: var(--border-strong, #3d4d55);
+  color: var(--ink, #eff4ed);
+}
+
+.c120-accordion {
+  margin-bottom: 12px;
+  border: 1px solid var(--border, #26343b);
+  border-radius: 10px;
+  background: var(--panel, #121a20);
+  overflow: hidden;
+}
+.c120-acc-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 0;
+  background: var(--panel-hi, #172128);
+  color: var(--ink, #eff4ed);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  text-align: left;
+}
+.c120-acc-toggle:hover { background: #1c2830; }
+.c120-acc-title { display: flex; align-items: center; gap: 8px; }
+.c120-acc-chev {
+  display: inline-block;
+  width: 14px;
+  color: var(--signal, #c8fc79);
+  transition: transform .15s;
+}
+.c120-accordion.is-open .c120-acc-chev { transform: rotate(90deg); }
+.c120-acc-hint { font-size: 11px; font-weight: 400; color: var(--muted, #899ba0); }
+.c120-acc-body { padding: 14px 16px; }
+.c120-accordion:not(.is-open) > .c120-acc-body { display: none; }
+
 .c120-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .c120-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   letter-spacing: .04em;
   text-transform: uppercase;
   color: var(--signal, #c8fc79);
 }
-.c120-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
+.c120-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .c120-btn {
   padding: 6px 12px;
   border-radius: 6px;
@@ -35,14 +107,20 @@
   font-size: 12px;
 }
 .c120-btn:hover { border-color: var(--aqua, #76e8df); }
+.c120-btn.is-active {
+  border-color: var(--signal, #c8fc79);
+  color: var(--signal, #c8fc79);
+  background: rgba(200, 252, 121, .12);
+}
+
 .c120-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .c120-card {
-  padding: 12px 14px;
+  padding: 11px 13px;
   background: var(--panel-hi, #172128);
   border: 1px solid var(--border, #26343b);
   border-radius: 8px;
@@ -63,6 +141,7 @@
   font-size: 12px;
   color: var(--muted, #899ba0);
   margin-top: 4px;
+  line-height: 1.4;
 }
 .c120-badge {
   display: inline-block;
@@ -74,7 +153,16 @@
 .c120-ok { background: rgba(200, 252, 121, .16); color: var(--ok, #c8fc79); }
 .c120-warning { background: rgba(255, 190, 112, .18); color: var(--warn, #ffbe70); }
 .c120-blocked { background: rgba(255, 130, 123, .16); color: var(--bad, #ff827b); }
-.c120-table-wrap { overflow-x: auto; margin-top: 10px; }
+
+.c120-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 8px;
+  border-bottom: 1px solid var(--border, #26343b);
+  padding-bottom: 8px;
+}
+.c120-table-wrap { overflow-x: auto; margin-top: 6px; }
 .c120-table {
   width: 100%;
   border-collapse: collapse;
@@ -87,3 +175,4 @@
   white-space: nowrap;
 }
 .c120-table th { color: var(--muted, #899ba0); font-weight: 600; }
+.c120-table tr:hover td { background: rgba(118, 232, 223, .05); }

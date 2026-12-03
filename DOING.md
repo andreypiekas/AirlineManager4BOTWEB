@@ -1,5 +1,16 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Menus retráteis na aba Hubs + Correção de "sem dados" (`airlinemanager4botweb:melhorias120-v5-arm64`)
+
+- **Organização da aba Hubs (fim do scroll longo):**
+  - `assets/web/js/cockpit120.js` e `assets/web/css/cockpit120.css` agora montam uma barra fixa de navegação e controle no topo da aba **Hubs** com 7 seções retráteis (`⚡ Cockpit 120%`, `🏢 Bases`, `🔍 Demanda`, `⚙️ Política`, `✈️ Planejador G0`, `🌍 Novos Hubs`, `🛠️ Diagnósticos`), botões `Mostrar tudo` / `Ocultar tudo` e persistência em `localStorage`.
+  - **Cockpit 120%** movido para o topo (aberto por padrão), com carregamento progressivo independente (sem bloqueio por `Promise.all`) e 3 sub-abas internas (`Top 10 Rotas`, `Substituição vs. Hangar`, `Cost Index (CI)`).
+- **Correção dos dados ausentes ("sem dados"):**
+  - `src/staff_advisor.py`: fallback transparente para a última leitura persistida de `staff_observations.json` com `stale=True` e `age_minutes` quando a janela estrita de 15 min vence entre ciclos longos (sem enfraquecer G0).
+  - `src/web.py`: leitura do hangar em `fleet_commitment_observations.json`, preço de referência do modelo alvo no semáforo, métricas reais 24h da frota via `last_24h.observed_revenue` / `estimated_operating_margin`, e cache estável de 300 s na triagem SQLite.
+- **Implantação e validação ao vivo no Raspberry Pi (`airlinemanager4botweb:melhorias120-v5-arm64`):**
+  - Contêiner `healthy`, 0 reinícios, SHA-256 de `/app/src/web.py` conferido (`f59f105dc3b7e8b7845c93cf2f6e684db0668979c08ccdc945b50976707eb224`), `403` sem token na LAN, `200` em todos os endpoints: 217 aviões com receita 24h de US$ 1,05B / margem 24h de US$ 885M, 6.617 funcionários (US$ 4,99M/dia), 101.917 pares varridos, 10 candidatos de substituição e 8 recomendações de Cost Index. Gate G0 e journal zerado preservados.
+
 ## 2026-12-03 — Implantação no Raspberry Pi 4 (`airlinemanager4botweb:melhorias120-v3-arm64`) e ajustes em `src/web.py`
 
 - **Ajustes em `src/web.py` descobertos na validação ao vivo:**

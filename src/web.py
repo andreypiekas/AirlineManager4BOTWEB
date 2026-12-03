@@ -776,6 +776,25 @@ class WebDashboard:
             samples = state.get("money_samples") or []
             gross_cash = samples[-1][1] if samples else None
         reserve = self.cfg.get_int("settings", "cash_reserve", 100000)
+
+        # Read last persisted hangar & pending counts so UI shows real data even right after restart.
+        hangar_info: dict | None = None
+        pending_summary: dict | None = None
+        fleet_obs_path = paths.current().data / "fleet_commitment_observations.json"
+        try:
+            raw_obs = json.loads(fleet_obs_path.read_text(encoding="utf-8"))
+            if isinstance(raw_obs, dict):
+                if isinstance(raw_obs.get("passenger_hangar"), dict):
+                    hangar_info = raw_obs["passenger_hangar"]
+                if isinstance(raw_obs.get("pending_fleet"), dict):
+                    pending_summary = raw_obs["pending_fleet"]
+        except (OSError, ValueError):
+            pass
+
+        hangar_free = stats.hangar_free
+        if hangar_free is None and isinstance(hangar_info, dict) and type(hangar_info.get("free")) is int:
+            hangar_free = hangar_info["free"]
+
         pending_maint: list[dict] = []
         snap = snapshot_summary()
         obs = snap.get("fleet_commitment_observations") if isinstance(snap, dict) else None
@@ -789,17 +808,36 @@ class WebDashboard:
             pending_maintenance=pending_maint,
             ledger=MaintenanceLedger(),
         )
+
+        # Target aircraft catalog reference cost for informative cash comparison in semaphore.
+        market = load_market()
+        goal = (self.cfg.get("settings", "goal_model", "") or "").strip()
+        fixed = (self.cfg.get("settings", "aircraft_model", "") or "").strip()
+        target_model = None
+        for name in (goal if not is_auto_goal(goal) else "", fixed, "A380-800"):
+            if not name:
+                continue
+            target_model = next((m for m in market if str(m.get("name", "")).casefold() == name.casefold()), None)
+            if target_model:
+                break
+        ref_cost = int(target_model["price"]) if (target_model and target_model.get("price")) else None
+
         journal_unresolved = len(InvestmentJournal(profile_id=paths.current().label).unresolved()["intents"])
         semaphore = build_readiness_semaphore(
             policy=policy,
             free_cash_summary=free_cash,
-            hangar_free=stats.hangar_free,
+            hangar_free=hangar_free,
             journal_unresolved_count=journal_unresolved,
+            required_cost_usd=ref_cost,
         )
         return {
             "profile_id": paths.current().label,
             "semaphore": semaphore,
             "conservative_cash": free_cash,
+            "hangar": hangar_info,
+            "pending_fleet": pending_summary,
+            "target_model": target_model.get("name") if target_model else None,
+            "target_model_catalog_price_usd": ref_cost,
             "worker_activity": self.bot.worker_activity() if hasattr(self.bot, "worker_activity") else None,
             "post_delivery_awaiting": PostDeliveryRoutingStore().awaiting(),
         }
@@ -855,7 +893,7 @@ class WebDashboard:
         cache_key = (
             paths.current().label, str(chosen.get("name") or ""), mode.key,
             int(round(fuel_price)), int(round(co2_price)), bool(use_optimal),
-            round(co2_coeff, 4), len(occupied_ids), len(occupied_codes), len(owned_hub_ids),
+            round(co2_coeff, 4),
         )
         lock = getattr(self, "_screening_lock", None)
         cache = getattr(self, "_screening_cache", None)
@@ -863,7 +901,7 @@ class WebDashboard:
         if lock is not None and cache is not None:
             with lock:
                 cached = cache.get(cache_key)
-                if cached is not None and 0 <= now - cached[0] <= 60.0:
+                if cached is not None and 0 <= now - cached[0] <= 300.0:
                     base = cached[1]
                     limit_k = max(1, min(100, int(top_k)))
                     return {**base, "top_k": list(base.get("top_k") or [])[:limit_k]}
@@ -932,7 +970,7 @@ class WebDashboard:
             profit = entry.get("profit_per_day")
             if type(profit) not in (int, float):
                 last_24h = entry.get("last_24h") if isinstance(entry.get("last_24h"), dict) else {}
-                profit = last_24h.get("margin_after_fuel_co2")
+                profit = last_24h.get("estimated_operating_margin")
             if type(profit) not in (int, float):
                 continue
             model_name = str(entry.get("model") or "")
@@ -955,15 +993,38 @@ class WebDashboard:
         )
 
     def investment_calibration(self) -> dict:
-        """Return A9 empirical fuel/CO2 calibration and staff advisory overview."""
+        """Return A9 empirical fuel/CO2 calibration, staff advisory and 24h observed fleet margin."""
         stats = self.bot.stats()
+        snap = RouteRegistry().snapshot()
+        relations = snap.get("current_relations") or snap.get("relations") or []
+        rev_24h = 0.0
+        margin_24h = 0.0
+        sampled_24h = 0
+        for row in relations:
+            if not isinstance(row, dict):
+                continue
+            l24 = row.get("last_24h")
+            if isinstance(l24, dict) and isinstance(l24.get("observed_revenue"), (int, float)):
+                sampled_24h += 1
+                rev_24h += float(l24["observed_revenue"])
+                if isinstance(l24.get("estimated_operating_margin"), (int, float)):
+                    margin_24h += float(l24["estimated_operating_margin"])
+        fleet_count = stats.fleet_size or len(relations) or None
+        daily_rev = stats.income_day or (rev_24h if rev_24h > 0 else None)
         return {
             "profile_id": paths.current().label,
             "calibration": FlightHistoryCalibrator().summary(),
             "staff": analyze_staff(
-                fleet_size=stats.fleet_size,
-                daily_revenue_usd=stats.income_day,
+                fleet_size=fleet_count,
+                daily_revenue_usd=daily_rev,
             ),
+            "fleet_24h": {
+                "total_relations": len(relations),
+                "sampled_aircraft": sampled_24h,
+                "revenue_24h_usd": round(rev_24h, 2) if sampled_24h else None,
+                "margin_24h_usd": round(margin_24h, 2) if sampled_24h else None,
+                "avg_margin_per_aircraft_usd": round(margin_24h / sampled_24h, 2) if sampled_24h else None,
+            },
         }
 
     def fleet_cost_index(self) -> dict:

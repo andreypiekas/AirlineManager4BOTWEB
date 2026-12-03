@@ -376,6 +376,23 @@ def test_cost_index_staff_calibration_and_marketing_waves(isolated_profile):
     assert staff["daily_payroll_usd"] == 215_000
     assert staff["payroll_per_aircraft_usd"] == 2150.0
 
+    # Stale staff fallback (>15 min old) preserves dashboard visibility with stale=True
+    (isolated_profile.data / "staff_observations.json").write_text(json.dumps({
+        "source": "game_staff_salary",
+        "observed_at": time.time() - 1800,
+        "staff": {
+            "pilots": {"count": 100, "daily_rate": 400, "daily_total": 40_000},
+            "cabin_crew": {"count": 200, "daily_rate": 200, "daily_total": 40_000},
+            "engineers": {"count": 50, "daily_rate": 300, "daily_total": 15_000},
+            "technicians": {"count": 50, "daily_rate": 250, "daily_total": 12_500},
+        },
+    }), encoding="utf-8")
+    stale_staff = analyze_staff(fleet_size=100, daily_revenue_usd=10_000_000)
+    assert stale_staff["status"] == "ok"
+    assert stale_staff["stale"] is True
+    assert stale_staff["daily_payroll_usd"] == 107_500
+    assert stale_staff["age_minutes"] is not None and stale_staff["age_minutes"] >= 29.0
+
     # A9 Empirical calibration (+12% CO2 like PP-254)
     cal = FlightHistoryCalibrator()
     for _ in range(3):
@@ -433,11 +450,17 @@ def test_web_cockpit120_endpoints_and_static_assets(isolated_profile):
         route_endpoint("3207", code="CCS"), route_endpoint("1005", code="AUA"),
         source="audit", profit_per_day=120000,
     )
+    (isolated_profile.data / "fleet_commitment_observations.json").write_text(json.dumps({
+        "source": "game_hangar_and_fleet_status",
+        "observed_at": int(now),
+        "passenger_hangar": {"capacity": 231, "occupied": 231, "free": 0},
+        "pending_fleet": {"total": 3, "maintenance": 3, "delivery": 0, "unclassified": 0},
+    }), encoding="utf-8")
     cfg = AppConfig()
     cfg.set("web", "host", "127.0.0.1")
     cfg.set("web", "port", "0")
     bot = Bot(cfg)
-    bot.update_stats(money=500_000_000, hangar_free=0, fleet_size=227)
+    bot.update_stats(money=500_000_000, fleet_size=227)
     dash = WebDashboard(bot, cfg, LogBuffer())
     dash.start()
     try:
@@ -452,13 +475,16 @@ def test_web_cockpit120_endpoints_and_static_assets(isolated_profile):
         status, readiness = get_json("/api/investment/readiness")
         assert status == 200
         assert readiness["semaphore"]["release_gate"] == "G0"
+        assert readiness["hangar"]["capacity"] == 231
+        assert readiness["semaphore"]["checks"]["hangar_slot"]["status"] == "blocked"
+        assert readiness["semaphore"]["checks"]["free_cash"]["status"] == "ok"
         assert "worker_activity" in readiness
 
         status, screening = get_json("/api/investment/screening?top_k=5&optimal_pricing=1")
         assert status == 200 and screening["status"] == "ok" and len(screening["top_k"]) == 1
 
         status, calibration = get_json("/api/investment/calibration")
-        assert status == 200 and "calibration" in calibration and "staff" in calibration
+        assert status == 200 and "calibration" in calibration and "staff" in calibration and "fleet_24h" in calibration
 
         status, replacement = get_json("/api/fleet/replacement-analysis")
         assert status == 200 and replacement["recommendation"] == "substituir_aeronave"

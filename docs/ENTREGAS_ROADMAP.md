@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Menus retráteis na aba Hubs e correção de dados reais (`melhorias120-v5-arm64`)
+
+- Reorganizada a aba **Hubs** via `assets/web/js/cockpit120.js` e `assets/web/css/cockpit120.css` com barra fixa de atalhos/toggles (7 acordeões recolhíveis + `Mostrar tudo` / `Ocultar tudo`, estado salvo em `localStorage`), **Cockpit 120%** no topo (aberto por padrão) com 3 sub-abas internas e carregamento progressivo independente.
+- Corrigidos os dados que sumiam entre ciclos longos: `src/staff_advisor.py` exibe a última leitura persistida de pessoal com indicador `stale` e idade em minutos sem alterar a regra estrita de 900 s de G0; `src/web.py` lê `fleet_commitment_observations.json` para hangar, compara caixa livre contra o modelo configurado, soma `last_24h.observed_revenue` e `estimated_operating_margin` em `fleet_24h` e usa cache estável de 300 s na triagem SQLite.
+- Validação local: `node --check assets/web/js/cockpit120.js`, `ruff check`, `compileall` e 39 testes de interface/web/melhorias aprovados.
+- Implantada no Raspberry Pi (`airlinemanager4botweb:melhorias120-v5-arm64`, somente serviço `am4bot`, `healthy`, 0 reinícios, SHA-256 de `/app/src/web.py` conferido). Conferência ao vivo retornou HTTP `403` sem token na LAN e HTTP `200` autenticado em todas as rotas, exibindo 217 aviões com receita 24h de US$ 1,05B / margem 24h de US$ 885M, folha de 6.617 funcionários (US$ 4,99M/dia), 101.917 pares varridos, 10 candidatos de substituição e 8 recomendações de Cost Index. Gate **G0** mantido e journal zerado.
+
 ## 2026-12-03 — Implantação do Cockpit 120% no Raspberry Pi (`melhorias120-v3-arm64`) e cache de triagem
 
 - Com autorização explícita do operador, foi implantada no Raspberry Pi 4 (perfil `principal`, somente serviço `am4bot`) a imagem ARM64 `airlinemanager4botweb:melhorias120-v3-arm64` a partir de `0c9ef1b` com backup prévio de `compose.yaml` e `state/config/defaults.ini` em `/opt/airlinemanager4botweb/backups/melhorias120-0c9ef1b/`.
