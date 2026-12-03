@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-03 — Manual de Operação, atualização completa da documentação, 15 screenshots e merge autorizado na `main`
+
+- Criado [MANUAL_OPERACAO.md](MANUAL_OPERACAO.md) com manual operacional completo em PT-BR (arquitetura, primeiro acesso seguro pela UI, operação diária, 7 abas de Parâmetros, passo a passo da Central de Compra G3, detecção automática de Chat ID do Telegram, comandos Docker/Raspberry Pi e FAQ) e atualizado [README.md](../README.md).
+- Atualizado `scripts/screenshots.py` com dados sintéticos isolados (zero credenciais ou dados reais) e regeneradas as **15 capturas web** em `screenshots/` (incluindo `web-compra-aeronaves.png`, `web-config-conta.png`, `web-config-legado.png`, `web-hubs.png` com Cockpit 120% e todas as abas reorganizadas de Parâmetros), revisadas visualmente.
+- Validação final local: `ruff check`, `compileall`, `node --check` e suíte pytest aprovados. Com autorização explícita do operador, a branch `codex/autonomia-a0-a1-20261122` foi integrada à `main` e enviada para `origin/main` e `origin/codex/autonomia-a0-a1-20261122`.
+
 ## 2026-12-03 — Aba `🔐 Conta & Acesso` em Parâmetros e detecção automática de Chat ID do Telegram (`melhorias120-conta-arm64`)
 
 - Implementados `set_telegram()` / `clear_telegram()` em `src/config.py`, `discover_chats()` (`getMe` + `getUpdates`) em `src/notify.py` e os endpoints protegidos `GET /api/account/secrets-status` (sempre mascarado, sem expor senha ou token), `POST /api/account/credentials` (gravação privada `0600` em `secrets.ini` + atualização imediata de `bot.telegram` em memória) e `POST /api/account/telegram-detect-chat` em `src/web.py`.

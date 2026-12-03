@@ -65,14 +65,16 @@ config.AppConfig.telegram = property(lambda self: ("000000000:DEMONSTRACAO", "00
 config.AppConfig.web_token = property(lambda self: "")
 
 SAMPLE_MARKET = [
-    {"id": "demo-1", "name": "Cessna 172", "capacity": 4, "price": 125_000,
-     "range": 1100, "speed": 200, "fuel": 40, "score": 0.2, "profit": 16_000},
-    {"id": "demo-2", "name": "A320-200", "capacity": 180, "price": 14_000_000,
-     "range": 5900, "speed": 830, "fuel": 1600, "score": 0.11, "profit": 340_000},
-    {"id": "demo-3", "name": "B737-800", "capacity": 189, "price": 25_000_000,
-     "range": 5700, "speed": 810, "fuel": 1450, "score": 0.10, "profit": 390_000},
-    {"id": "demo-4", "name": "A330-300", "capacity": 295, "price": 58_000_000,
-     "range": 9600, "speed": 880, "fuel": 3600, "score": 0.09, "profit": 650_000},
+    {"id": "1", "name": "Cessna 172", "capacity": 4, "price": 125_000,
+     "range": 1100, "speed": 200, "fuel": 40, "runway": 1200, "score": 0.2, "profit": 16_000},
+    {"id": "2", "name": "A380-800", "capacity": 600, "price": 215_629_503,
+     "range": 14500, "speed": 1020, "fuel": 19.62, "runway": 9680, "score": 0.14, "profit": 6_450_000},
+    {"id": "3", "name": "A320-200", "capacity": 180, "price": 14_000_000,
+     "range": 5900, "speed": 830, "fuel": 11.2, "runway": 6800, "score": 0.11, "profit": 340_000},
+    {"id": "4", "name": "B737-800", "capacity": 189, "price": 25_000_000,
+     "range": 5700, "speed": 810, "fuel": 10.5, "runway": 7200, "score": 0.10, "profit": 390_000},
+    {"id": "5", "name": "A330-300", "capacity": 295, "price": 58_000_000,
+     "range": 9600, "speed": 880, "fuel": 14.8, "runway": 8500, "score": 0.09, "profit": 650_000},
 ]
 
 
@@ -185,6 +187,49 @@ def fill_hubs(bot) -> None:
     # inside this isolated screenshot process.
     bot.update_stats(money_read_at=time.time())
 
+    # Populate synthetic Cockpit 120% & Purchase Control demo artifacts (SQLite demand, staff, hangar, market.json).
+    import sqlite3
+    import paths as app_paths
+
+    data_dir = app_paths.current().data
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "market.json").write_text(json.dumps({"models": SAMPLE_MARKET}), encoding="utf-8")
+    (data_dir / "fleet_commitment_observations.json").write_text(json.dumps({
+        "source": "game_hangar_and_fleet_status",
+        "observed_at": observed_at,
+        "passenger_hangar": {"capacity": 191, "occupied": 187, "free": 4},
+        "pending_fleet": {"total": 2, "maintenance": 2, "delivery": 0, "unclassified": 0},
+    }), encoding="utf-8")
+    (data_dir / "staff_observations.json").write_text(json.dumps({
+        "source": "game_staff_salary",
+        "observed_at": observed_at,
+        "staff": {
+            "pilots": {"count": 420, "daily_rate": 410, "daily_total": 172_200},
+            "cabin_crew": {"count": 980, "daily_rate": 210, "daily_total": 205_800},
+            "engineers": {"count": 210, "daily_rate": 320, "daily_total": 67_200},
+            "technicians": {"count": 240, "daily_rate": 260, "daily_total": 62_400},
+        },
+    }), encoding="utf-8")
+    with sqlite3.connect(data_dir / "native_demand.sqlite3") as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS demand (
+                origin_id TEXT NOT NULL, destination_id TEXT NOT NULL,
+                y INTEGER NOT NULL, j INTEGER NOT NULL, f INTEGER NOT NULL,
+                distance_km REAL, runway_ft INTEGER,
+                event_demand_boosted INTEGER, observed_at REAL NOT NULL,
+                PRIMARY KEY (origin_id, destination_id)
+            )
+        """)
+        demo_pairs = [
+            ("2499", "3939", 926, 596, 463, 4760.0, 13124, 0, observed_at),
+            ("111", "777", 840, 420, 290, 3210.0, 10826, 0, observed_at),
+            ("222", "888", 980, 510, 340, 4120.0, 11480, 0, observed_at),
+            ("333", "999", 790, 380, 260, 5400.0, 10500, 0, observed_at),
+            ("111", "444", 710, 310, 195, 2890.0, 9800, 0, observed_at),
+        ]
+        db.executemany("INSERT OR REPLACE INTO demand VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", demo_pairs)
+        db.commit()
+
 
 def capture_window(app, dest: Path) -> None:
     """Fotografa a interface desktop real, com Win32 ou X11/Xvfb."""
@@ -294,33 +339,54 @@ def web_shots(output: Path) -> None:
         driver = webdriver.Chrome(options=options)
         wait = WebDriverWait(driver, 25)
 
-        def navigate(*, mobile=False, tab=None, routes=False, hubs=False, new_hubs=False):
-            width, height = (430, 1120) if mobile else (1536, 1280 if tab is not None or routes or hubs or new_hubs else 940)
+        def navigate(*, mobile=False, tab=None, tab_id=None, routes=False, hubs=False, new_hubs=False, purchase=False):
+            width, height = (430, 1120) if mobile else (
+                1536, 1280 if (tab is not None or tab_id or routes or hubs or new_hubs or purchase) else 940
+            )
             driver.set_window_size(width, height)
             driver.get(url)
             wait.until(lambda d: d.find_element(By.ID, "kMoney").text not in ("", "—"))
-            if tab is not None:
+            if tab is not None or tab_id:
                 driver.execute_script("window.location.hash = '#parameters'")
                 wait.until(lambda d: d.find_element(By.ID, "settingsView").is_displayed())
-                wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, "#tabs button")) > tab)
-                driver.find_elements(By.CSS_SELECTOR, "#tabs button")[tab].click()
+                if tab_id:
+                    wait.until(lambda d: len(d.find_elements(By.ID, tab_id)) > 0)
+                    driver.find_element(By.ID, tab_id).click()
+                else:
+                    wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, "#tabs button")) > tab)
+                    driver.find_elements(By.CSS_SELECTOR, "#tabs button")[tab].click()
+                time.sleep(0.35)
             if routes:
                 driver.find_element(By.CSS_SELECTOR, 'a[href="#routes"]').click()
+                wait.until(lambda d: d.find_element(By.ID, "routesView").is_displayed())
+                driver.execute_script("""
+                    const sel = document.getElementById('routeScope');
+                    if (sel && sel.value !== 'history') { sel.value = 'history'; sel.dispatchEvent(new Event('change')); }
+                """)
                 wait.until(lambda d: "DEMO-02" in d.find_element(By.ID, "routeDuplicates").text)
             if hubs or new_hubs:
                 driver.find_element(By.CSS_SELECTOR, 'a[href="#hubs"]').click()
-                wait.until(lambda d: "Chapecó" in d.find_element(By.ID, "hubsGrid").text)
+                wait.until(lambda d: len(d.find_elements(By.ID, "c120MenuBar")) > 0)
+                time.sleep(0.8)
                 if new_hubs:
+                    driver.execute_script("""
+                        const acc = document.querySelector('#hubsView .c120-accordion[data-section-id="expansion"]');
+                        if (acc && !acc.classList.contains('is-open')) acc.querySelector('.c120-acc-toggle').click();
+                    """)
                     wait.until(lambda d: "Curitiba" in d.find_element(By.ID, "hubExpansionGrid").text)
-                    driver.execute_script('document.getElementById("hubExpansionStatus").closest(".hub-card").scrollIntoView({block:"start"})')
-            if mobile and tab is not None:
+                    driver.execute_script('document.getElementById("hubExpansionStatus").closest(".c120-accordion").scrollIntoView({block:"start"})')
+            if purchase:
+                driver.find_element(By.CSS_SELECTOR, 'a[href="#purchase"]').click()
+                wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, "#purchaseAppRoot .c120-pcard")) >= 3)
+                time.sleep(0.8)
+            if mobile and (tab is not None or tab_id):
                 driver.execute_script("document.getElementById('settingsView').scrollIntoView()")
             elif not new_hubs:
                 driver.execute_script("window.scrollTo(0, 0)")
             time.sleep(0.6)
 
-        def shot(name, *, mobile=False, tab=None, routes=False, hubs=False, new_hubs=False):
-            navigate(mobile=mobile, tab=tab, routes=routes, hubs=hubs, new_hubs=new_hubs)
+        def shot(name, *, mobile=False, tab=None, tab_id=None, routes=False, hubs=False, new_hubs=False, purchase=False):
+            navigate(mobile=mobile, tab=tab, tab_id=tab_id, routes=routes, hubs=hubs, new_hubs=new_hubs, purchase=purchase)
             dest = output / name
             if not driver.save_screenshot(str(dest)):
                 raise RuntimeError(f"Falha ao salvar captura: {name}")
@@ -330,9 +396,12 @@ def web_shots(output: Path) -> None:
         shot("web-visao-geral.png")
         for index, tab in enumerate(("mercado", "frota", "aeronaves", "opcoes", "telegram")):
             shot(f"web-config-{tab}.png", tab=index)
+        shot("web-config-conta.png", tab_id="c120AccountTabBtn")
+        shot("web-config-legado.png", tab_id="c120LegacyTabBtn")
         shot("web-rotas.png", routes=True)
         shot("web-hubs.png", hubs=True)
         shot("web-novos-hubs.png", new_hubs=True)
+        shot("web-compra-aeronaves.png", purchase=True)
         shot("web-mobile.png", mobile=True)
         shot("web-mobile-config.png", mobile=True, tab=0)
         shot("web-hubs-mobile.png", mobile=True, hubs=True)
@@ -347,9 +416,10 @@ GENERATED = (
     "desktop-opcoes.png", "desktop-mercado-light.png",
     "web-visao-geral.png", "web-config-mercado.png", "web-config-frota.png",
     "web-config-aeronaves.png", "web-config-opcoes.png", "web-config-telegram.png",
+    "web-config-conta.png", "web-config-legado.png",
     "web-rotas.png",
-    "web-hubs.png", "web-novos-hubs.png", "web-hubs-mobile.png",
-    "web-mobile.png", "web-mobile-config.png",
+    "web-hubs.png", "web-novos-hubs.png", "web-compra-aeronaves.png",
+    "web-hubs-mobile.png", "web-mobile.png", "web-mobile-config.png",
 )
 
 

@@ -1,5 +1,12 @@
 # DOING — Registro de Alterações
 
+## 2026-12-03 — Documentação completa, Manual de Operação, 15 screenshots atualizadas e publicação na `main`
+
+- **Manual de Operação criado (`docs/MANUAL_OPERACAO.md`):** guia prático completo cobrindo arquitetura e segurança (`secrets.ini` `0600`), primeiro acesso pela UI (`🔐 Conta & Acesso`), operação diária aba por aba, organização das 7 abas de Parâmetros, passo a passo da Central de Compra G3 (`06/ Compra de Aeronaves`), detecção automática de Chat ID no Telegram, otimizações de performance/comandos Docker no Raspberry Pi e FAQ.
+- **`README.md` atualizado:** links rápidos no cabeçalho para o Manual de Operação e demais guias, lista de funcionalidades atualizada (Cockpit 120%, Central de Compra G3, 7 abas de Parâmetros, Conta & Acesso segura, aceleração do ciclo) e todas as novas capturas incorporadas.
+- **15 screenshots web regeneradas (`scripts/screenshots.py --web-only`):** script atualizado com dados sintéticos seguros (zero credenciais ou dados reais) gerando todas as telas atuais, incluindo `web-compra-aeronaves.png`, `web-config-conta.png`, `web-config-legado.png`, `web-hubs.png` (Cockpit 120% + menus retráteis) e as 5 abas organizadas de Parâmetros.
+- **Publicação autorizada em `main`:** todas as entregas validadas da branch `codex/autonomia-a0-a1-20261122` incorporadas e enviadas para `origin/main` (com `codex/autonomia-a0-a1-20261122` também sincronizada).
+
 ## 2026-12-03 — Aba segura `🔐 Conta & Acesso` em Parâmetros + detecção automática de Chat ID do Telegram (`melhorias120-conta-arm64`)
 
 - **Backend seguro de credenciais (`src/config.py`, `src/notify.py`, `src/web.py`):**

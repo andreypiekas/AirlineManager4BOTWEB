@@ -1,10 +1,18 @@
 <div align="center">
   <h1>AM / 04 · TORRE DE CONTROLE</h1>
   <p><strong>AirlineManager4BOTWEB</strong></p>
-  <p>Automação para o <a href="https://www.airlinemanager.com">Airline Manager 4</a> com painel desktop e web: decolagens, combustível, CO₂, manutenção, campanhas de marketing, rotas e compra de aeronaves.</p>
+  <p>Automação completa para o <a href="https://www.airlinemanager.com">Airline Manager 4</a> com painel web e desktop: decolagens, combustível, CO₂, manutenção, oficina, marketing, controle de rotas, Cockpit 120%, compra assistida de aeronaves (Gate G3) e alertas no Telegram.</p>
+  <p>
+    <a href="docs/MANUAL_OPERACAO.md"><strong>📘 Manual de Operação</strong></a> ·
+    <a href="docs/INSTALACAO_LINUX.md"><strong>🐧 Guia Linux / Raspberry Pi</strong></a> ·
+    <a href="docs/CONTROLE_ROTAS.md"><strong>🛫 Controle de Rotas</strong></a> ·
+    <a href="docs/ROADMAP_AUTONOMIA_TOTAL.md"><strong>🧭 Roadmap</strong></a>
+  </p>
 </div>
 
 **Idioma padrão: Português (Brasil).** Inglês disponível como alternativa.
+
+> **Novo:** agora você pode configurar o login do jogo (com senha oculta), o **Bot Token** e **detectar automaticamente o Chat ID do Telegram** direto pelo painel web em **`03/ Parâmetros → 🔐 Conta & Acesso`**, além de gerenciar e executar compras assistidas passo a passo em **`06/ Compra de Aeronaves`**. Consulte o [Manual de Operação](docs/MANUAL_OPERACAO.md).
 
 ## Instalação com Docker
 
@@ -77,19 +85,17 @@ Configure o login na interface desktop e ative **Simulação (sem gastos)** ante
 
 ## Funcionalidades
 
-- Decola aeronaves prontas e verifica os voos.
-- Compra combustível e CO₂ usando histórico de preços, níveis mínimos e limites de saldo.
-- Programa reparos e revisões A-check, e amplia vagas do hangar quando necessário.
-- Cria rotas diretas ou com escala quando viável, analisa duplicidades e pode trocar rotas repetidas.
-- Avalia assentos e melhorias das aeronaves conforme a demanda e o custo.
-- Planeja novas aquisições com estimativas de rentabilidade e metas de crescimento.
-- Gerencia campanhas de reputação e ecológicas segundo o retorno estimado.
-- Acompanha tarefas do jogo e coleta recompensas disponíveis.
-- Exibe os dados da companhia, o histórico de operações e as configurações em painel desktop e web.
-- Envia notificações pelo Telegram e tenta reiniciar após falhas.
-- Oferece **Simulação (sem gastos)** para avaliar decisões antes de executá-las.
+- **Operação crítica priorizada:** decolagens, combustível, CO₂, manutenção, assentos e auditoria de frota rodam antes da pesquisa em segundo plano (com throttle de 10 min para coletores pesados e seleção *hub-first* de escalas).
+- **Combustível e CO₂ inteligentes:** histórico de preços, percentis de compra, percentil excepcional, estoque mínimo e teto de gasto.
+- **Manutenção, oficina e hangar:** reparos automáticos, A-checks com `MaintenanceLedger` para caixa livre conservador, otimização de assentos Y/J/F, melhorias e ampliação de hangar.
+- **Rotas, duplicidades e tarifas:** criação de rotas diretas ou com escala, detecção e troca de rotas repetidas e precificação ótima opcional (`optimal_ticket_pricing`).
+- **Cockpit 120% & Hubs (`05/ Hubs e Aeronaves`):** barra fixa com 7 menus retráteis, semáforo de prontidão G0→G3, triagem híbrida SQLite em 2 estágios (cache 300 s), análise de substituição vs. hangar, otimizador de Cost Index (CI) e calibração empírica A9.
+- **Central de Compra de Aeronaves (`06/ Compra de Aeronaves`):** configuração simplificada de limites/modo, assistente Gate G3 em 3 passos (seleção de rota → conferência somente leitura no jogo → compra idempotente de 1 unidade com plano pós-entrega) e acompanhamento de pedidos/entregas.
+- **Configuração segura pela UI (`03/ Parâmetros`):** 7 abas organizadas em cards temáticos com busca instantânea, ajuda inline, aba **`🔐 Conta & Acesso`** (e-mail/senha oculta em `secrets.ini` `0600` + detecção automática de `Chat ID` no Telegram) e aba **`🏛️ Legado`** para controles antigos/experimentais.
+- **Telegram completo:** filtros independentes por evento (incluindo alertas automáticos na compra e entrega de aeronaves), botão de teste e detecção de Chat ID integrada.
+- **Resiliência e segurança:** watchdog do Chromium entre ciclos, reinício automático após falhas, **Simulação (sem gastos)** e autenticação por token na rede local.
 
-As estimativas adaptam-se aos modos Fácil e Realista e dependem das informações disponíveis da companhia.
+As estimativas adaptam-se aos modos Fácil e Realista e dependem das informações disponíveis da companhia. Veja o passo a passo completo no [Manual de Operação](docs/MANUAL_OPERACAO.md).
 
 ## Controle de rotas e duplicidades
 
@@ -187,30 +193,44 @@ tema claro.
 
 ![Relatório de rotas no painel web com uma duplicidade e uma proposta de troca](screenshots/web-rotas.png)
 
-### Hubs e expansão
+### Hubs, Cockpit 120% e expansão
 
-O painel reúne bases adquiridas, aeronaves com vínculo comprovado, cobertura
-do inventário e projeções financeiras. As figuras usam somente aeroportos,
-valores e resultados **fictícios de demonstração**. A análise real depende
-das observações autenticadas do perfil ativo.
+A aba **Hubs e Aeronaves** traz uma barra fixa de atalhos com 7 seções retráteis
+(`Cockpit 120%`, `Bases`, `Demanda`, `Política`, `Planejador G0`, `Novos Hubs` e
+`Diagnósticos`), eliminando o scroll longo e reunindo prontidão G0→G3, caixa livre
+conservador, desempenho 24h, triagem Top Rotas, substituição vs. hangar e Cost Index.
+As figuras usam somente aeroportos, valores e resultados **fictícios de demonstração**.
 
-![Inventário de hubs adquiridos com aeronaves, lucros e dados pendentes de demonstração](screenshots/web-hubs.png)
+![Cockpit 120% e menus retráteis na aba Hubs com dados de demonstração](screenshots/web-hubs.png)
 
 ![Candidatos a novos hubs com custos, lucro e retorno simulados para demonstração](screenshots/web-novos-hubs.png)
 
-### Configurações em tela dedicada
+### Central de Compra de Aeronaves (Gate G3)
+
+A seção **`06/ Compra de Aeronaves`** concentra em uma única tela os indicadores de
+caixa/hangar/política/Telegram, a configuração simplificada (3 cards de modo e ajustes
+avançados recolhidos), o assistente passo a passo G3 com conferência real no jogo sem
+gastos e a lista de pedidos/entregas recentes.
+
+![Central de Compra de Aeronaves com configuração fácil, assistente G3 e pedidos](screenshots/web-compra-aeronaves.png)
+
+### Parâmetros organizados em 7 abas
 
 | Mercado | Frota |
 | --- | --- |
-| ![Parâmetros do Mercado na interface web](screenshots/web-config-mercado.png) | ![Parâmetros da Frota na interface web](screenshots/web-config-frota.png) |
+| ![Parâmetros do Mercado organizados em cards](screenshots/web-config-mercado.png) | ![Parâmetros da Frota organizados em cards](screenshots/web-config-frota.png) |
 | Aeronaves | Opções |
-| ![Parâmetros das Aeronaves na interface web](screenshots/web-config-aeronaves.png) | ![Parâmetros de Opções na interface web](screenshots/web-config-opcoes.png) |
+| ![Parâmetros das Aeronaves na interface web](screenshots/web-config-aeronaves.png) | ![Parâmetros de Opções organizados em cards](screenshots/web-config-opcoes.png) |
+| Telegram | Conta & Acesso (seguro) |
+| ![Parâmetros do Telegram com filtros por categoria](screenshots/web-config-telegram.png) | ![Aba Conta & Acesso com senha oculta e detecção de Chat ID do Telegram](screenshots/web-config-conta.png) |
 
-![Parâmetros do Telegram com filtros de notificações e botão para teste de envio](screenshots/web-config-telegram.png)
+![Aba Legado separando controles antigos e experimentais](screenshots/web-config-legado.png)
 
-No painel web, abra **Parâmetros** no menu lateral. Os interruptores são salvos
-ao clicar. Para gravar números e modelos, use **Salvar alterações**. Os campos
-em edição permanecem disponíveis ao trocar de categoria na sessão atual.
+No painel web, abra **Parâmetros** no menu lateral. Use a barra de busca para filtrar
+qualquer parâmetro na aba ativa. Os interruptores são salvos ao clicar; para números e
+textos, clique em **💾 Salvar agora** no topo ou **Salvar alterações** no rodapé.
+Em **`🔐 Conta & Acesso`**, você configura e-mail/senha do jogo (oculta) e o bot do
+Telegram com detecção automática de `Chat ID` sem precisar acessar o terminal do servidor.
 
 ### Acesso pelo celular
 
@@ -272,21 +292,24 @@ perfil de origem. Confira o token e o chat de destino antes de iniciar o bot.
 
 ## Telegram
 
-Crie um bot por meio do [@BotFather](https://t.me/BotFather), envie uma
-mensagem a ele e consulte o método `getUpdates` da API para obter o
-`chat_id`. Configure a seção abaixo em `config/secrets.ini` para o perfil
-principal ou em `profiles/<nome>/secrets.ini` para os demais perfis.
+Crie um bot por meio do [@BotFather](https://t.me/BotFather) e copie o token.
+
+### Pela interface web (recomendado)
+1. Abra **`03/ Parâmetros` → `🔐 Conta & Acesso`**.
+2. Cole o **Bot Token** no cartão do Telegram.
+3. No aplicativo do Telegram, envie `/start` ou `oi` para o seu bot.
+4. Clique em **`🔍 Detectar Chat ID pelo bot`**, selecione sua conversa com **`Usar este ID`** e clique em **`💾 Salvar Telegram`**.
+5. Clique em **`📨 Enviar teste`** — passa a funcionar imediatamente sem reiniciar o bot.
+
+### Manualmente via arquivo (`secrets.ini`)
+Alternativamente, configure a seção abaixo em `config/secrets.ini` para o perfil
+principal ou em `profiles/<nome>/secrets.ini` para os demais perfis:
 
 ~~~ini
 [telegram]
 bot_token = SEU_TOKEN
 chat_id = SEU_CHAT_ID
 ~~~
-
-No painel web, abra **Parâmetros → Telegram → Enviar mensagem de teste**. No
-desktop, use **Telegram → Testar Telegram**. O teste funciona mesmo com
-os filtros desligados. Se alterar o token ou o chat com o bot em
-execução, reinicie o bot para aplicar os dados aos avisos automáticos.
 
 ## Guia detalhado das configurações
 
