@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-04 — Layout mobile responsivo (`≤ 800px`) com barra inferior fixa e zero overflow horizontal
+
+- Reformulado o CSS responsivo em `assets/web/css/cockpit120.css` (`?v=20261204a` e `viewport-fit=cover` em `assets/web/index.html`):
+  - Corrigido o vazamento horizontal em `#purchaseView` (`122–123` elementos fora da viewport em `390px`/`360px` reduzidos para **`0`** em todas as 7 telas) via `grid-template-columns: minmax(0, 1fr)` e `min-width: 0`.
+  - Substituída a barra lateral vertical gigante no mobile por barra de status compacta no topo + barra fixa de 5 abas no rodapé com `safe-area-inset-bottom`, deixando os KPIs principais visíveis acima da dobra.
+  - Ajustados inputs para `16px` (sem zoom no iOS), alvos touch `≥ 40px`, logs quebrando em 2 linhas legíveis, campos texto/select ocupando linha inteira em `Parâmetros`, barra horizontal rolável em `Hubs` e grids 2 colunas balanceados em `Rotas`/`Hubs`/`Compra`.
+- Validado com auditoria automatizada de overflow (`390px` e `360px`, `0` vazamentos), `51/51` testes pytest de UI/layout/capturas, `ruff check`, `compileall`, smoke test ao vivo e atualização das capturas web (`scripts/screenshots.py --web-only`). Publicado na branch de trabalho `codex/autonomia-a0-a1-20261122`, aguardando autorização para publicar na `main` e atualizar no Raspberry Pi.
+
 ## 2026-12-04 — Correção do roteamento automático pós-entrega em `create_routes()` (`src/fleet.py`)
 
 - Corrigido `TimeoutException` em `create_routes()` (`src/fleet.py`) causado por `bot.ajax(..., "rDetails")` antes de existir `#rDetails` no DOM: o handoff pós-entrega G3/G4 agora usa `research_details()` (DOM destacado), lê os campos reais (`capable_aircraft_ids`, `occupied`, `observed_daily_demand`, `runways`, `event_demand_boosted`), calcula a distância exata em `_planned_route_distance_km()` (`window.airportIconData` / `native_demand.sqlite3`), seleciona o hub de entrega em `#hubSelect` mesmo com `route_stopover=off` e isola exceções temporárias Selenium por aeronave para que uma aeronave estacionada (ex.: VIP/Charter) não impeça a criação de rotas das demais.

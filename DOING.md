@@ -1,5 +1,13 @@
 # DOING — Registro de Alterações
 
+## 2026-12-04 — Reformulação completa do layout mobile (`≤ 800px`) e correção de overflow em Compra de Aeronaves
+
+- **Layout mobile nativo e sem overflow horizontal (`assets/web/css/cockpit120.css`, `assets/web/index.html` `?v=20261204a`, `viewport-fit=cover`):**
+  - **Overflow eliminado em `#purchaseView`:** `.c120-purchase-wrap { grid-template-columns: minmax(0, 1fr); }` e `min-width: 0` nos cards/etapas eliminaram todos os **122–123 elementos vazando** para fora da viewport em `390px` e `360px` (`0` elementos em overflow nas 7 telas auditadas).
+  - **Cabeçalho compacto + barra fixa inferior (tab bar):** a barra lateral no mobile foi convertida em uma barra superior compacta (logo `AM04`, estado e 3 botões de comando) combinada com uma **barra fixa de 5 abas no rodapé** (`Visão geral`, `Parâmetros`, `Rotas`, `Hubs`, `Compra`) com suporte a `env(safe-area-inset-bottom)`, liberando os KPIs acima da dobra.
+  - **Legibilidade e ergonomia touch:** controles de formulário em `16px` (evita zoom automático no iOS ao focar), alvos de toque `≥ 40px`, linhas de texto/select em `Parâmetros` com largura total, logs com quebra em 2 linhas (`line-clamp: 2`, expansíveis ao toque), barra de pílulas/sub-abas em `Hubs` com rolagem horizontal fluida e grids balanceados de 2 colunas em `Rotas`, `Hubs` e `Compra` (com último card ímpar ocupando a linha inteira).
+- **Validação:** auditoria automatizada de overflow em `390px` e `360px` (`0` erros em todas as 7 telas), **51/51** testes pytest de UI/layout/capturas aprovados, `ruff check`, `compileall`, smoke test ao vivo do `WebDashboard` e regeneração das capturas web (`scripts/screenshots.py --web-only`).
+
 ## 2026-12-04 — Correção da criação automática de rotas pós-entrega (`TimeoutException` em `#rDetails` + isolamento por aeronave)
 
 - **Causa raiz corrigida em `src/fleet.py` (`create_routes`):**

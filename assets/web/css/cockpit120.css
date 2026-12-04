@@ -1588,10 +1588,228 @@ html[data-theme="light"] .efb-cmd-backdrop {
   .c120-param-grid { grid-template-columns: minmax(0, 1fr); }
   .c120-mode-cards { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Grid tracks must never grow with the content (wide tables/forms used to push the
+   whole purchase screen past the viewport). */
+.c120-purchase-wrap { grid-template-columns: minmax(0, 1fr); }
+.c120-purchase-wrap > *, .c120-pcard, .c120-step-box, .c120-wizard-steps { min-width: 0; }
+
+/* ============================================================================
+   Mobile app shell (<= 800px): compact status bar on top, fixed tab bar at the
+   bottom, dense cards, wrapped logs and 16px form controls (no iOS zoom).
+   ============================================================================ */
 @media (max-width: 800px) {
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body { padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px)); overflow-x: hidden; }
   .app-shell { display: block; }
   .efb-clock { display: none; }
   .efb-cmd-trigger .efb-kbd { display: none; }
+
+  /* --- Top status bar: brand + state on one line, three commands on the next --- */
+  .side-panel {
+    position: static !important;
+    height: auto !important;
+    min-height: 0 !important;
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "brand status" "actions actions";
+    align-items: center;
+    gap: 8px 12px;
+    padding: 10px 12px !important;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand-lockup { grid-area: brand; margin: 0 !important; padding: 0; border: 0; }
+  .brand-lockup small { display: none; }
+  .brand-mark { padding: 7px 8px 6px; font-size: 15px; }
+  .side-status {
+    grid-area: status;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+    border: 0;
+    padding: 0 !important;
+  }
+  .side-status .eyebrow { display: none; }
+  .side-status .badge { margin-top: 0 !important; padding: 2px 7px; }
+  .side-status .next, .side-status .worker-step {
+    flex: 1 1 100%;
+    margin: 0 !important;
+    min-height: 0 !important;
+    font-size: 10.5px;
+    line-height: 1.35;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .side-status .next:empty, .side-status .worker-step:empty { display: none; }
+  .side-actions {
+    grid-area: actions;
+    margin: 0;
+    display: grid !important;
+    grid-template-columns: 1.1fr 1fr 1.4fr;
+    gap: 6px !important;
+  }
+  .side-actions .eyebrow { display: none; }
+  .side-actions button { min-height: 40px; padding: 6px 4px; font-size: 12.5px; }
+  .side-note { display: none; }
+
+  /* --- Bottom tab bar replaces the sidebar navigation --- */
+  .nav-list {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px !important;
+    margin: 0 !important;
+    padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+    background: var(--rail);
+    border-top: 1px solid var(--border-strong);
+    box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.28);
+  }
+  .nav-list a[href="#activity"] { display: none; }
+  .nav-list a {
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    gap: 3px !important;
+    min-height: 50px;
+    padding: 6px 2px 5px !important;
+    font-size: 10px !important;
+    line-height: 1.15;
+    border-radius: 9px;
+    overflow-wrap: anywhere;
+  }
+  .nav-list a .efb-ico { width: 19px; height: 19px; vertical-align: 0; }
+  .nav-list a.active { box-shadow: none; }
+  .nav-list a.active::before {
+    left: 28%;
+    right: 28%;
+    top: -6px;
+    bottom: auto;
+    width: auto;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+  }
+
+  /* --- Page chrome --- */
+  .workspace { padding: 12px 12px 18px !important; }
+  .topline {
+    justify-content: flex-end;
+    padding: 0 0 10px !important;
+    margin-bottom: 10px;
+  }
+  .topline .path { display: none; }
+  .efb-top-right { margin-left: 0; }
+  .efb-cmd-trigger, .efb-theme-btn { min-height: 34px; padding: 5px 11px; font-size: 12px; }
+  .hero, .settings-hero { padding: 2px 0 12px !important; margin-bottom: 12px !important; }
+  .hero h1, .settings-hero h1 { font-size: 22px !important; }
+  .hero p, .settings-hero p { font-size: 12.5px !important; }
   .settings-hero { display: block; }
-  .settings-hero .settings-back { margin-top: 10px !important; }
+  .settings-hero .settings-back { margin-top: 10px !important; min-height: 34px; align-items: center; }
+  .section-bar { margin-bottom: 8px; }
+  footer { margin-top: 18px; font-size: 10px; }
+
+  /* --- Controls: 16px text avoids the iOS zoom-on-focus; comfortable touch targets --- */
+  input[type=text], input[type=number], input[type=password], input[type=search], input:not([type]),
+  select, textarea { font-size: 16px !important; min-height: 40px; }
+  button, .c120-btn { min-height: 40px; }
+  .c120-btn-sm { min-height: 36px; }
+  .efb-cmd-list { max-height: min(360px, 52vh); }
+  .efb-cmd-backdrop { padding-top: 6vh; }
+
+  /* --- Overview: logs wrap on two lines instead of being cut at ~12 chars --- */
+  .card-head { padding: 11px 12px; }
+  .card-head select, #tagFilter { flex: 1 1 100%; max-width: none; width: 100%; }
+  #log { height: auto !important; min-height: 180px !important; max-height: 62vh; }
+  #log > div { flex-wrap: wrap; row-gap: 1px; padding: 5px 10px; min-height: 0; }
+  #log .log-level { display: none; }
+  #log .log-tag { max-width: 46vw; }
+  #log .log-message {
+    flex: 1 1 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  #log > div.expanded .log-message { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+  .audit-body { padding: 12px; }
+
+  /* --- Parameters: less nested padding, tabs scroll without a visible bar --- */
+  .settings-card .panel { padding: 10px !important; gap: 10px !important; }
+  .settings-card .tabs { padding: 0 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .settings-card .tabs::-webkit-scrollbar { display: none; }
+  .settings-card .tabs button { padding: 13px 12px !important; }
+  .save-banner { margin: 10px 10px 8px !important; padding: 11px 12px !important; min-height: 0 !important; }
+  .c120-params-toolbar { padding: 8px 10px; }
+  .c120-params-search { flex: 1 1 100%; max-width: none; font-size: 16px; padding: 9px 11px; }
+  .c120-param-card { padding: 12px 12px 6px; }
+  .c120-param-card .row { gap: 10px; }
+  .row input[type=number] { width: 96px; }
+  /* Text inputs and selects get the whole line: long values (name:Trent 972) stay readable. */
+  .row:has(input[type=text], input[list], select) { flex-direction: column; align-items: stretch; gap: 6px; }
+  .row:has(input[type=text], input[list], select) input,
+  .row:has(input[type=text], input[list], select) select { width: 100% !important; max-width: none; }
+  .c120-param-footer { gap: 8px; }
+  .c120-quick-save { margin-left: 0; }
+  .c120-param-callout { padding: 11px 12px; }
+
+  /* --- Cards, hubs and accordions --- */
+  .c120-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .c120-card { padding: 10px 11px; }
+  .c120-card-value { font-size: 15px; overflow-wrap: anywhere; }
+  .c120-card-sub { font-size: 11.5px; overflow-wrap: anywhere; }
+  .c120-menu-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 6px 8px;
+    top: 4px;
+  }
+  .c120-menu-bar::-webkit-scrollbar { display: none; }
+  .c120-menu-bar > * { flex: none; white-space: nowrap; }
+  .c120-menu-spacer { display: none; }
+  .c120-pill { padding: 8px 12px; }
+  .c120-acc-toggle { padding: 11px 12px; flex-wrap: wrap; row-gap: 2px; }
+  .c120-acc-body { padding: 12px; }
+  .c120-subtabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .c120-subtabs::-webkit-scrollbar { display: none; }
+  .c120-subtabs > * { flex: none; }
+
+  /* --- Purchase central --- */
+  .c120-purchase-wrap { gap: 12px; }
+  .c120-pcard { padding: 12px; }
+  .c120-pcard-head { margin-bottom: 10px; padding-bottom: 8px; }
+  .c120-mode-card { padding: 10px 12px; }
+  .c120-form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; }
+  .c120-toggles-grid { grid-template-columns: minmax(0, 1fr); }
+  .c120-step-box { padding: 12px; }
+  .c120-quote-box { padding: 10px 12px; }
+  .c120-table th, .c120-table td { padding: 8px; }
+
+  /* --- Routes --- */
+  .route-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .route-summary span { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 10px; }
+  .route-summary span:last-child:nth-child(odd),
+  .insight-grid .insight:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .route-summary b { margin-right: 0; flex: none; }
+  .routes-header { padding: 12px; }
+  .routes-controls { width: 100%; }
+  .routes-controls > * { flex: 1 1 140px; min-width: 0; }
+  .routes-table td, .routes-table th { padding: 10px; }
+  .route-notes .card { padding: 14px; }
+}
+@media (max-width: 340px) {
+  .c120-grid, .route-summary { grid-template-columns: minmax(0, 1fr); }
+  .nav-list a { font-size: 9.5px !important; }
 }
