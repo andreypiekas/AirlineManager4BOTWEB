@@ -3,7 +3,7 @@
 ## 2026-12-04 — Correção do roteamento automático pós-entrega em `create_routes()` (`src/fleet.py`)
 
 - Corrigido `TimeoutException` em `create_routes()` (`src/fleet.py`) causado por `bot.ajax(..., "rDetails")` antes de existir `#rDetails` no DOM: o handoff pós-entrega G3/G4 agora usa `research_details()` (DOM destacado), lê os campos reais (`capable_aircraft_ids`, `occupied`, `observed_daily_demand`, `runways`, `event_demand_boosted`), calcula a distância exata em `_planned_route_distance_km()` (`window.airportIconData` / `native_demand.sqlite3`), seleciona o hub de entrega em `#hubSelect` mesmo com `route_stopover=off` e isola exceções temporárias Selenium por aeronave para que uma aeronave estacionada (ex.: VIP/Charter) não impeça a criação de rotas das demais.
-- Adicionado teste de regressão em `tests/test_autonomous_aircraft_order.py`; validado com pytest de rotas/G4 (`28/28`), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Publicado na branch de trabalho `codex/autonomia-a0-a1-20261122`, aguardando autorização para publicar na `main` e implantar no Raspberry Pi.
+- Adicionado teste de regressão em `tests/test_autonomous_aircraft_order.py`; validado com pytest de rotas/G4 (`28/28`), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-g4f-arm64`, somente `am4bot`, 105/105 SHA-256).
 
 ## 2026-12-03 — Conciliação de entrega em frota ativa e compras autônomas G4 contínuas com pedido em entrega
 
