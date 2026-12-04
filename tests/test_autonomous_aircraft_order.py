@@ -513,3 +513,115 @@ def test_g4_allows_concurrent_purchase_when_prior_order_debit_verified_and_exclu
     assert journal.claim_submission(key2, owner2) is False
     assert journal.claim_submission(key2, owner2, allow_debit_verified_in_delivery=True) is True
     assert journal.release_executor(owner2)
+
+
+def test_create_routes_uses_research_details_for_post_delivery_and_isolates_errors(isolated_g4, monkeypatch):
+    """Post-delivery routing must never require #rDetails, must parse real research_details keys,
+    and a TimeoutException on one parked aircraft must not block routing the next parked aircraft."""
+    from selenium.common.exceptions import TimeoutException
+
+    import fleet
+    from post_delivery_routing import PostDeliveryRoutingStore
+
+    _seed_g4_data(isolated_g4)
+    now = time.time()
+    with sqlite3.connect(isolated_g4.data / "native_demand.sqlite3") as db:
+        db.execute(
+            "INSERT OR REPLACE INTO demand VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("3934", "2644", 780, 410, 290, 4210.0, 11800, 0, now),
+        )
+
+    cfg = AppConfig()
+    cfg.set("options", "route_stopover", "off")
+    cfg.set("options", "allow_duplicate_routes", "off")
+    cfg.set("options", "auto_seats", "on")
+
+    store = PostDeliveryRoutingStore()
+    store.register_plan(
+        intent_key="sha256:" + ("e" * 64),
+        hub_id="3934", destination_id="2644", model_id="2", engine_id="7",
+        configuration_yjf={"y": 105, "j": 117, "f": 87}, registration="PP-283",
+    )
+
+    ajax_calls: list[tuple[str, str]] = []
+    created_calls: list[tuple[str, str, fleet.RouteCandidate]] = []
+
+    class _FakeBot:
+        stopping = False
+        dry_run = False
+        mode = EASY
+
+        def __init__(self):
+            self.config = cfg
+
+        def fuel_cost_basis(self):
+            return 800.0
+
+        def co2_cost_basis(self):
+            return 180.0
+
+        def load_factor(self):
+            return 0.85
+
+        def open_popup(self, *a, **kw):
+            pass
+
+        def close_popup(self, *a, **kw):
+            pass
+
+        def ajax(self, url, target, timeout=20):
+            ajax_calls.append((url, target))
+            if target == "rDetails":
+                raise AssertionError("Post-delivery routing must NOT call bot.ajax(..., 'rDetails')")
+            return None
+
+        def js(self, script, *args):
+            if "hubSelect" in script and "val(arguments[0])" not in script:
+                if "options" in script:
+                    return [{"id": "2499", "label": "Dubai"}, {"id": "3934", "label": "Ulaanbaatar"}]
+                return "2499"
+            return 0
+
+    bot = _FakeBot()
+    monkeypatch.setattr(fleet, "read_parked", lambda _b: [
+        fleet.ParkedAircraft("26279093", "Cessna Citation X- VIP", "Cessna Citation X-VIP", 12),
+        fleet.ParkedAircraft("26278585", "A380-800", "PP-283", 600),
+    ])
+
+    def _fake_parked_specs(_b, aid):
+        if aid == "26278585":
+            return {"id": "3934", "range": "14,500", "runway": "9,680"}
+        return None
+
+    def _fake_search(_b, hub_id, dist, rwy):
+        # Simulate Cessna Citation X-VIP hitting a Selenium TimeoutException during generic search.
+        raise TimeoutException("simulated timeout on first parked aircraft")
+
+    monkeypatch.setattr(fleet, "parked_specs", _fake_parked_specs)
+    monkeypatch.setattr(fleet, "search_routes", _fake_search)
+    monkeypatch.setattr(fleet, "research_details", lambda _b, hub_id, dest_id: {
+        "codes": ["ULN", "GUM"],
+        "runways": ["11,811 ft", "12,015 ft"],
+        "occupied": "0",
+        "capable_aircraft_ids": ["26278585"],
+        "observed_daily_demand": {"y": "780", "j": "410", "f": "290"},
+        "event_demand_boosted": None,
+    })
+
+    def _fake_create_route(_b, ac, cand, *, origin_id="", **kw):
+        created_calls.append((ac.reg, str(origin_id), cand))
+        return "created"
+
+    monkeypatch.setattr(fleet, "create_route", _fake_create_route)
+
+    created = fleet.create_routes(bot, max_routes=2)
+    assert created == 1
+    assert len(created_calls) == 1
+    reg, origin_id, cand = created_calls[0]
+    assert reg == "PP-283"
+    assert origin_id == "3934"
+    assert cand.arr_id == "2644"
+    assert cand.distance == 4210.0
+    assert (cand.y, cand.j, cand.f) == (780, 410, 290)
+    assert cand.runway == 12015
+    assert store.awaiting() == []

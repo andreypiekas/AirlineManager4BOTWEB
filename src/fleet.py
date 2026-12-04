@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import time
 import uuid
 from collections.abc import Mapping
@@ -27,8 +28,15 @@ from dataclasses import dataclass, field, replace
 from math import isfinite
 from typing import TYPE_CHECKING, Callable, Optional
 
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import (
+    JavascriptException,
+    NoSuchElementException,
+    StaleElementReferenceException,
+    TimeoutException,
+)
 from selenium.webdriver.common.by import By
+
+import paths
 
 from economy import (find_model, fmt_days, fmt_money, goal_progress, is_auto_goal, load_market, pick_ladder,
                      save_market)
@@ -1481,6 +1489,35 @@ def _try_stopover(bot, aircraft, origin, reach, limit, runway, economics, availa
     return "none", None
 
 
+def _planned_route_distance_km(bot: "Bot", origin_id: str, dest_id: str) -> float:
+    """Resolve route distance in km using AM4's own getDistance() or native_demand.sqlite3."""
+    try:
+        dist = bot.js(
+            "const a=(window.airportIconData||[]).find(x=>String(x.Id)===String(arguments[0]));"
+            "const b=(window.airportIconData||[]).find(x=>String(x.Id)===String(arguments[1]));"
+            "return (a&&b&&typeof getDistance==='function')"
+            " ? Number(getDistance(+a.lat,+a.lon,+b.lat,+b.lon)) : 0;",
+            str(origin_id), str(dest_id),
+        )
+        if isinstance(dist, (int, float)) and isfinite(dist) and dist > 0:
+            return float(dist)
+    except Exception:  # noqa: BLE001 - fall back to local SQLite demand catalog
+        pass
+    try:
+        db_path = paths.current().data / "native_demand.sqlite3"
+        if db_path.exists():
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute(
+                    "SELECT distance_km FROM demand WHERE origin_id=? AND destination_id=?",
+                    (str(origin_id), str(dest_id)),
+                ).fetchone()
+            if row and isinstance(row[0], (int, float)) and isfinite(row[0]) and row[0] > 0:
+                return float(row[0])
+    except Exception:  # noqa: BLE001
+        pass
+    return 0.0
+
+
 def create_routes(bot: "Bot", max_routes: int) -> int:
     cfg = bot.config
     parked = read_parked(bot)
@@ -1501,167 +1538,190 @@ def create_routes(bot: "Bot", max_routes: int) -> int:
     registry = RouteRegistry()
     allow_duplicates = cfg.get_bool("options", "allow_duplicate_routes", True)
     allow_stopover = cfg.get_bool("options", "route_stopover")
+    from post_delivery_routing import PostDeliveryRoutingStore
+
+    post_store = PostDeliveryRoutingStore()
 
     for aircraft in parked:
         if created >= max_routes or bot.stopping:
             break
-        # Big aircraft (150+ seats) earn most on long routes; never search beyond what the model can fly.
-        configured_limit = max_distance_big if aircraft.seats >= BIG_SEATS else max_distance
-        limit = configured_limit
-        known = find_model(market, aircraft.model)
-        if known and known.get("range"):
-            limit = min(limit, int(known["range"]))
-        # Creating a route closes the popup, so start from a fresh Routes > Research screen every time.
-        bot.open_popup("routes_main.php", "Routes", "nav_routes")
-        bot.ajax("research_main.php", "routeAction")
-        HubRegistry().record_options(bot.js(_HUB_OPTIONS_JS) or [])
-        hub_id = bot.js("return $('#hubSelect').val() || (typeof depId !== 'undefined' ? String(depId) : null);")
-        origin = parked_specs(bot, aircraft.id) if allow_stopover else None
-        if origin:
-            owned_hubs = {hub["id"] for hub in (bot.js(_HUB_OPTIONS_JS) or [])}
-            if origin["id"] not in owned_hubs:
-                log.warning("%s: o aeroporto atual não aparece entre as bases próprias.", aircraft.reg)
-                continue
-            hub_id = origin["id"]
-            bot.js("$('#hubSelect').val(arguments[0]);", hub_id)
-            limit = min(limit, to_int(origin["range"]) or limit)
-        if not hub_id:
-            log.warning("Não encontrei a base de origem na busca de rotas.")
-            break
-        def available(candidate: RouteCandidate, origin_id=hub_id, aircraft_id=aircraft.id) -> bool:
-            return candidate.arr_id != str(origin_id) and (allow_duplicates or (
-                route_key(endpoint(origin_id), endpoint(candidate.arr_id)) not in used_pairs
-                and not registry.is_occupied(endpoint(origin_id), endpoint(candidate.arr_id), aircraft_id)
-            ))
-
-        economics = dict(
-            seats=aircraft.seats, model=known, mode=bot.mode, load_factor=bot.load_factor(),
-            fuel_price=fuel_price, co2_price=co2_price, premium=premium,
-        )
-        outcome = "none"
-        # Honor any G3/G4 post-delivery planned route for this delivered aircraft before generic search.
-        from post_delivery_routing import PostDeliveryRoutingStore
-        from airport_catalog import game_code as _catalog_code
-
-        post_store = PostDeliveryRoutingStore()
-        planned_handoff = post_store.lookup_for_aircraft(
-            aircraft_id=aircraft.id, registration=aircraft.reg, hub_id=str(hub_id),
-        )
-        if (planned_handoff and str(planned_handoff.get("hub_id") or "") == str(hub_id)
-                and planned_handoff.get("destination_id") and not bot.stopping):
-            p_dest = str(planned_handoff["destination_id"])
-            p_code = _catalog_code(p_dest) or p_dest
-            details = bot.ajax(f"route_research_route.php?dep={hub_id}&arr={p_dest}", "rDetails")
-            capable = details.find_elements(By.XPATH, f".//*[@id='capAc']/option[starts-with(@value, '{aircraft.id};')]")
-            on_route = game_whole_number(bot.js(_ON_ROUTE_JS))
-            if capable and (allow_duplicates or on_route == 0):
-                live_det = research_details(bot, str(hub_id), p_dest) or {}
-                dem = live_det.get("daily_demand") if isinstance(live_det.get("daily_demand"), dict) else {}
-                candidate = RouteCandidate(
-                    arr_id=p_dest,
-                    name=p_code,
-                    distance=float(live_det.get("distance_km") or 0),
-                    y=int(dem.get("y") or 0),
-                    j=int(dem.get("j") or 0),
-                    f=int(dem.get("f") or 0),
-                    runway=int(live_det.get("runway_ft") or 0),
-                    code=p_code,
-                    event_demand_boosted=bool(live_det.get("demand_event_warning")),
-                )
-                log.info("%s: aplicando rota planejada pós-entrega %s → %s.", aircraft.reg, _catalog_code(str(hub_id)) or hub_id, p_code)
-                outcome = create_route(
-                    bot, aircraft, candidate, origin_id=hub_id,
-                    profit_per_day=None,
-                    allow_duplicates=allow_duplicates,
-                    route_economics=economics,
-                )
-                if outcome in ("created", "dry") and planned_handoff.get("intent_key"):
-                    post_store.mark_state(str(planned_handoff["intent_key"]), "routed")
-            else:
-                log.info("%s: rota pós-entrega %s indisponível no momento; buscando alternativa.", aircraft.reg, p_code)
-        if outcome == "none" and origin and known and limit < configured_limit and not bot.stopping:
-            runway = max(min_runway, to_int(origin["runway"]) or 0) if bot.mode.key == "realism" else min_runway
-            outcome, candidate = _try_stopover(
-                bot, aircraft, origin, limit, configured_limit, runway, economics, available, allow_duplicates,
+        try:
+            # Big aircraft (150+ seats) earn most on long routes; never search beyond what the model can fly.
+            configured_limit = max_distance_big if aircraft.seats >= BIG_SEATS else max_distance
+            limit = configured_limit
+            known = find_model(market, aircraft.model)
+            if known and known.get("range"):
+                limit = min(limit, int(known["range"]))
+            # Creating a route closes the popup, so start from a fresh Routes > Research screen every time.
+            bot.open_popup("routes_main.php", "Routes", "nav_routes")
+            bot.ajax("research_main.php", "routeAction")
+            hub_options = bot.js(_HUB_OPTIONS_JS) or []
+            HubRegistry().record_options(hub_options)
+            owned_hubs = {str(hub["id"]) for hub in hub_options if isinstance(hub, dict) and hub.get("id")}
+            hub_id = bot.js("return $('#hubSelect').val() || (typeof depId !== 'undefined' ? String(depId) : null);")
+            planned_handoff = post_store.lookup_for_aircraft(
+                aircraft_id=aircraft.id, registration=aircraft.reg,
             )
-        elif allow_stopover and not origin:
-            log.info("%s: o jogo não confirmou o aeroporto atual e o alcance para planejar uma escala.", aircraft.reg)
-        # Try direct routes when no suitable stopover was found.
-        for distance in (limit, limit // 2, limit // 4):
-            if outcome != "none" or distance < 500 or bot.stopping:
+            origin = parked_specs(bot, aircraft.id) if (allow_stopover or planned_handoff) else None
+            if origin:
+                if owned_hubs and str(origin["id"]) not in owned_hubs:
+                    log.warning("%s: o aeroporto atual não aparece entre as bases próprias.", aircraft.reg)
+                    continue
+                hub_id = str(origin["id"])
+                bot.js("$('#hubSelect').val(arguments[0]);", hub_id)
+                limit = min(limit, to_int(origin["range"]) or limit)
+            elif planned_handoff and str(planned_handoff.get("hub_id") or "") in owned_hubs:
+                hub_id = str(planned_handoff["hub_id"])
+                bot.js("$('#hubSelect').val(arguments[0]);", hub_id)
+            if not hub_id:
+                log.warning("Não encontrei a base de origem na busca de rotas.")
                 break
-            candidates = [
-                c for c in search_routes(bot, hub_id, distance, min_runway)
-                if available(c)
-            ]
-            # Use the game's known demand and the latest cached aircraft model to
-            # estimate daily revenue minus fuel/CO2; missing model data keeps the
-            # original demand-based ordering (no fabricated fuel/speed values).
-            ranked = rank_candidates(candidates, **economics)
-            estimates = {c.arr_id: estimate for c, estimate in ranked}
-            profitable = profitable_candidates(ranked)
-            has_estimates = any(estimate is not None for _, estimate in ranked)
-            if has_estimates:
-                tries = [candidate for candidate, _ in profitable[:MAX_ROUTE_TRIES]]
-                if not tries:
-                    log.warning(
-                        "%s: rotas disponíveis até %d km apresentam lucro líquido "
-                        "estimado não positivo; nenhuma taxa será paga por essas rotas.",
-                        aircraft.reg, distance,
-                    )
-                    continue
-                best = ranked[0][1]
-                if best is not None:
-                    log.info(
-                        "%s: previsão de melhor rota: lucro ~ $%s/dia, receita ~ $%s/dia, "
-                        "combustível ~ $%s/dia, CO₂ ~ $%s/dia (estimativas, não valores garantidos).",
-                        aircraft.reg, fmt(int(best.profit_per_day)), fmt(int(best.revenue_per_day)),
-                        fmt(int(best.fuel_cost_per_day)), fmt(int(best.co2_cost_per_day)),
-                    )
-            else:
-                # No cached model yet: retain the known working demand heuristic.
-                sorted_candidates = [candidate for candidate, _ in ranked]
-                enough = [
-                    c for c in sorted_candidates
-                    if _route_demand(c, premium) >= _daily_seats_sold(
-                        aircraft, known, c.distance, bot.load_factor(), bot.mode
-                    )
-                ]
-                tries = (enough or sorted_candidates)[:MAX_ROUTE_TRIES]
-            if not tries:
-                log.info("Nenhuma rota candidata a até %d km (pista >= %d pés).", distance, min_runway)
-                continue
-            log.info("%s (%s, %d assentos): analisando as %d rotas com maior demanda até %d km ...",
-                     aircraft.reg, aircraft.model, aircraft.seats, len(tries), distance)
-            for candidate in tries:
-                if bot.stopping:
-                    break
-                details = bot.ajax(f"route_research_route.php?dep={hub_id}&arr={candidate.arr_id}", "rDetails")
-                capable = details.find_elements(By.XPATH, f".//*[@id='capAc']/option[starts-with(@value, '{aircraft.id};')]")
-                if not capable:
-                    log.debug("%s não pode voar para %s (alcance ou pista).", aircraft.reg, candidate.name)
-                    continue
-                on_route = game_whole_number(bot.js(_ON_ROUTE_JS))
-                if not allow_duplicates and on_route != 0:
-                    log.debug("%s: ocupação diferente de zero ou desconhecida.", candidate.name)
-                    continue
-                estimated = estimates.get(candidate.arr_id)
-                outcome = create_route(
-                    bot, aircraft, candidate, origin_id=hub_id,
-                    profit_per_day=estimated.profit_per_day if estimated is not None else None,
-                    allow_duplicates=allow_duplicates,
-                    route_economics=economics,
+            if planned_handoff is None:
+                planned_handoff = post_store.lookup_for_aircraft(
+                    aircraft_id=aircraft.id, registration=aircraft.reg, hub_id=str(hub_id),
                 )
-                if outcome != "none":
+
+            def available(candidate: RouteCandidate, origin_id=hub_id, aircraft_id=aircraft.id) -> bool:
+                return candidate.arr_id != str(origin_id) and (allow_duplicates or (
+                    route_key(endpoint(origin_id), endpoint(candidate.arr_id)) not in used_pairs
+                    and not registry.is_occupied(endpoint(origin_id), endpoint(candidate.arr_id), aircraft_id)
+                ))
+
+            economics = dict(
+                seats=aircraft.seats, model=known, mode=bot.mode, load_factor=bot.load_factor(),
+                fuel_price=fuel_price, co2_price=co2_price, premium=premium,
+            )
+            outcome = "none"
+            candidate: Optional[RouteCandidate] = None
+            # Honor any G3/G4 post-delivery planned route for this delivered aircraft before generic search.
+            if (planned_handoff and str(planned_handoff.get("hub_id") or "") == str(hub_id)
+                    and planned_handoff.get("destination_id") and not bot.stopping):
+                p_dest = str(planned_handoff["destination_id"])
+                p_code = game_code(p_dest) or p_dest
+                live_det = research_details(bot, str(hub_id), p_dest) or {}
+                capable_ids = [str(cid) for cid in (live_det.get("capable_aircraft_ids") or ())]
+                on_route = game_whole_number(live_det.get("occupied"))
+                dist_km = _planned_route_distance_km(bot, str(hub_id), p_dest)
+                if str(aircraft.id) in capable_ids and (allow_duplicates or on_route == 0) and dist_km > 0:
+                    dem = (
+                        live_det.get("observed_daily_demand")
+                        if isinstance(live_det.get("observed_daily_demand"), dict)
+                        else (live_det.get("daily_demand") if isinstance(live_det.get("daily_demand"), dict) else {})
+                    )
+                    runways = live_det.get("runways") if isinstance(live_det.get("runways"), list) else []
+                    dest_rw = to_int(runways[1]) if len(runways) >= 2 else (to_int(live_det.get("runway_ft")) or 0)
+                    candidate = RouteCandidate(
+                        arr_id=p_dest,
+                        name=p_code,
+                        distance=dist_km,
+                        y=game_whole_number(dem.get("y")) or 0,
+                        j=game_whole_number(dem.get("j")) or 0,
+                        f=game_whole_number(dem.get("f")) or 0,
+                        runway=dest_rw,
+                        code=p_code,
+                        event_demand_boosted=bool(
+                            live_det.get("event_demand_boosted") or live_det.get("demand_event_warning")
+                        ),
+                    )
+                    log.info("%s: aplicando rota planejada pós-entrega %s → %s.",
+                             aircraft.reg, game_code(str(hub_id)) or hub_id, p_code)
+                    outcome = create_route(
+                        bot, aircraft, candidate, origin_id=hub_id,
+                        profit_per_day=None,
+                        allow_duplicates=allow_duplicates,
+                        route_economics=economics,
+                    )
+                    if outcome in ("created", "dry") and planned_handoff.get("intent_key"):
+                        post_store.mark_state(str(planned_handoff["intent_key"]), "routed")
+                else:
+                    log.info("%s: rota pós-entrega %s indisponível no momento; buscando alternativa.", aircraft.reg, p_code)
+            if outcome == "none" and origin and known and limit < configured_limit and not bot.stopping:
+                runway = max(min_runway, to_int(origin["runway"]) or 0) if bot.mode.key == "realism" else min_runway
+                outcome, candidate = _try_stopover(
+                    bot, aircraft, origin, limit, configured_limit, runway, economics, available, allow_duplicates,
+                )
+            elif allow_stopover and not origin:
+                log.info("%s: o jogo não confirmou o aeroporto atual e o alcance para planejar uma escala.", aircraft.reg)
+            # Try direct routes when no suitable stopover was found.
+            for distance in (limit, limit // 2, limit // 4):
+                if outcome != "none" or distance < 500 or bot.stopping:
                     break
-        if outcome in ("created", "dry"):
-            created += 1
-            if not allow_duplicates:
-                used_pairs.add(route_key(endpoint(hub_id), endpoint(candidate.arr_id)))
-        elif outcome == "stop":
-            break
-        else:
-            log.info("%s: nenhuma rota válida (alcance, pista ou rota já utilizada).", aircraft.reg)
+                candidates = [
+                    c for c in search_routes(bot, hub_id, distance, min_runway)
+                    if available(c)
+                ]
+                # Use the game's known demand and the latest cached aircraft model to
+                # estimate daily revenue minus fuel/CO2; missing model data keeps the
+                # original demand-based ordering (no fabricated fuel/speed values).
+                ranked = rank_candidates(candidates, **economics)
+                estimates = {c.arr_id: estimate for c, estimate in ranked}
+                profitable = profitable_candidates(ranked)
+                has_estimates = any(estimate is not None for _, estimate in ranked)
+                if has_estimates:
+                    tries = [cand for cand, _ in profitable[:MAX_ROUTE_TRIES]]
+                    if not tries:
+                        log.warning(
+                            "%s: rotas disponíveis até %d km apresentam lucro líquido "
+                            "estimado não positivo; nenhuma taxa será paga por essas rotas.",
+                            aircraft.reg, distance,
+                        )
+                        continue
+                    best = ranked[0][1]
+                    if best is not None:
+                        log.info(
+                            "%s: previsão de melhor rota: lucro ~ $%s/dia, receita ~ $%s/dia, "
+                            "combustível ~ $%s/dia, CO₂ ~ $%s/dia (estimativas, não valores garantidos).",
+                            aircraft.reg, fmt(int(best.profit_per_day)), fmt(int(best.revenue_per_day)),
+                            fmt(int(best.fuel_cost_per_day)), fmt(int(best.co2_cost_per_day)),
+                        )
+                else:
+                    # No cached model yet: retain the known working demand heuristic.
+                    sorted_candidates = [cand for cand, _ in ranked]
+                    enough = [
+                        c for c in sorted_candidates
+                        if _route_demand(c, premium) >= _daily_seats_sold(
+                            aircraft, known, c.distance, bot.load_factor(), bot.mode
+                        )
+                    ]
+                    tries = (enough or sorted_candidates)[:MAX_ROUTE_TRIES]
+                if not tries:
+                    log.info("Nenhuma rota candidata a até %d km (pista >= %d pés).", distance, min_runway)
+                    continue
+                log.info("%s (%s, %d assentos): analisando as %d rotas com maior demanda até %d km ...",
+                         aircraft.reg, aircraft.model, aircraft.seats, len(tries), distance)
+                for candidate in tries:
+                    if bot.stopping:
+                        break
+                    details = bot.ajax(f"route_research_route.php?dep={hub_id}&arr={candidate.arr_id}", "rDetails")
+                    capable = details.find_elements(By.XPATH, f".//*[@id='capAc']/option[starts-with(@value, '{aircraft.id};')]")
+                    if not capable:
+                        log.debug("%s não pode voar para %s (alcance ou pista).", aircraft.reg, candidate.name)
+                        continue
+                    on_route = game_whole_number(bot.js(_ON_ROUTE_JS))
+                    if not allow_duplicates and on_route != 0:
+                        log.debug("%s: ocupação diferente de zero ou desconhecida.", candidate.name)
+                        continue
+                    estimated = estimates.get(candidate.arr_id)
+                    outcome = create_route(
+                        bot, aircraft, candidate, origin_id=hub_id,
+                        profit_per_day=estimated.profit_per_day if estimated is not None else None,
+                        allow_duplicates=allow_duplicates,
+                        route_economics=economics,
+                    )
+                    if outcome != "none":
+                        break
+            if outcome in ("created", "dry") and candidate is not None:
+                created += 1
+                if not allow_duplicates:
+                    used_pairs.add(route_key(endpoint(hub_id), endpoint(candidate.arr_id)))
+            elif outcome == "stop":
+                break
+            else:
+                log.info("%s: nenhuma rota válida (alcance, pista ou rota já utilizada).", aircraft.reg)
+        except (TimeoutException, NoSuchElementException, StaleElementReferenceException, JavascriptException) as exc:
+            log.warning("%s: erro temporário ao criar rota (%s); seguindo para a próxima aeronave estacionada.",
+                        aircraft.reg, exc.__class__.__name__)
+            bot.close_popup(quiet=True)
     return created
 
 

@@ -1,5 +1,14 @@
 # DOING — Registro de Alterações
 
+## 2026-12-04 — Correção da criação automática de rotas pós-entrega (`TimeoutException` em `#rDetails` + isolamento por aeronave)
+
+- **Causa raiz corrigida em `src/fleet.py` (`create_routes`):**
+  - O bloco de roteamento pós-entrega (G3/G4) chamava `bot.ajax("route_research_route.php?...", "rDetails")` antes de qualquer busca popular `#resResult`/`#rDetails`, disparando `TimeoutException` (20 s) em todos os ciclos e abortando a criação de rotas para todas as aeronaves estacionadas (`PP-283`, `PP-284`, etc.).
+  - Substituída a dependência de `#rDetails` por `research_details(bot, hub_id, p_dest)` (fetch em DOM destacado), alinhado o parsing aos campos reais (`capable_aircraft_ids`, `occupied`, `observed_daily_demand`, `runways`, `event_demand_boosted`) e adicionado `_planned_route_distance_km()` (usando `getDistance` de `window.airportIconData` com fallback em `native_demand.sqlite3`) para preencher a distância exata da rota planejada.
+  - Garantida a leitura de `parked_specs()` e seleção de `#hubSelect` no hub de entrega sempre que houver plano em `PostDeliveryRoutingStore` (mesmo com `route_stopover=off`).
+  - Adicionado isolamento por aeronave (`try/except` de erros temporários Selenium) dentro do loop `for aircraft in parked:` para que uma aeronave problemática (ex.: jato VIP/Charter ou erro pontual de DOM) nunca bloqueie a criação de rotas das demais estacionadas.
+- **Validação:** novo teste unitário `test_create_routes_uses_research_details_for_post_delivery_and_isolates_errors` em `tests/test_autonomous_aircraft_order.py`, suíte pytest de rotas/G4, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard` aprovados.
+
 ## 2026-12-03 — Conciliação tardia de entrega em frota ativa e compras autônomas G4 contínuas com pedido em entrega
 
 - **Conciliação de entrega após 120 s e para aeronaves já em operação (`src/investment_journal.py`, `src/assisted_aircraft_order.py`):**
