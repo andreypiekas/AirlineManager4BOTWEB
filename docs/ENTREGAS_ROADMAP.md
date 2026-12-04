@@ -6,7 +6,7 @@
   - Corrigido o vazamento horizontal em `#purchaseView` (`122–123` elementos fora da viewport em `390px`/`360px` reduzidos para **`0`** em todas as 7 telas) via `grid-template-columns: minmax(0, 1fr)` e `min-width: 0`.
   - Substituída a barra lateral vertical gigante no mobile por barra de status compacta no topo + barra fixa de 5 abas no rodapé com `safe-area-inset-bottom`, deixando os KPIs principais visíveis acima da dobra.
   - Ajustados inputs para `16px` (sem zoom no iOS), alvos touch `≥ 40px`, logs quebrando em 2 linhas legíveis, campos texto/select ocupando linha inteira em `Parâmetros`, barra horizontal rolável em `Hubs` e grids 2 colunas balanceados em `Rotas`/`Hubs`/`Compra`.
-- Validado com auditoria automatizada de overflow (`390px` e `360px`, `0` vazamentos), `51/51` testes pytest de UI/layout/capturas, `ruff check`, `compileall`, smoke test ao vivo e atualização das capturas web (`scripts/screenshots.py --web-only`). Publicado na branch de trabalho `codex/autonomia-a0-a1-20261122`, aguardando autorização para publicar na `main` e atualizar no Raspberry Pi.
+- Validado com auditoria automatizada de overflow (`390px` e `360px`, `0` vazamentos), `51/51` testes pytest de UI/layout/capturas, `ruff check`, `compileall`, smoke test ao vivo e atualização das capturas web (`scripts/screenshots.py --web-only`). Com autorização explícita do operador, sincronizado na **`main`** e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-mobile-arm64`, somente `am4bot`, 105/105 SHA-256).
 
 ## 2026-12-04 — Correção do roteamento automático pós-entrega em `create_routes()` (`src/fleet.py`)
 
