@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sqlite3
 import time
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -332,6 +333,34 @@ def _owned_hub_ids() -> list[str]:
         return []
 
 
+def _journal_used_pairs(profile_id: str, model_id: str, engine_id: str) -> list[tuple[str, str]]:
+    """Exclude (origin_id, destination_id) tuples whose intent_key is already taken in InvestmentJournal."""
+    pairs: list[tuple[str, str]] = []
+    db_path = paths.current().data / "investment_journal.sqlite3"
+    if not db_path.exists():
+        return pairs
+    try:
+        with sqlite3.connect(db_path) as conn:
+            rows = conn.execute(
+                "SELECT plan_json FROM intents WHERE profile_id=? AND state IN "
+                "('PROPOSED','APPROVED','PRECHECKED','SUBMITTED','UNKNOWN','CONFIRMED')",
+                (profile_id,),
+            ).fetchall()
+        for (raw,) in rows:
+            plan = json.loads(raw)
+            if plan.get("kind") != "aircraft":
+                continue
+            if (str(plan.get("model_id") or "") == str(model_id)
+                    and str(plan.get("engine_id") or "") == str(engine_id)):
+                orig = str(plan.get("origin_id") or plan.get("hub_id") or "").strip()
+                dest = str(plan.get("destination_id") or "").strip()
+                if orig and dest:
+                    pairs.append((orig, dest))
+    except Exception:  # noqa: BLE001
+        pass
+    return pairs
+
+
 def evaluate_and_execute_autonomous_aircraft(
     bot,
     *,
@@ -461,7 +490,9 @@ def evaluate_and_execute_autonomous_aircraft(
             path=status_path,
         )
     occ_ids, occ_codes = _occupied_pairs_from_registry()
-    # Reserve routes of any in-delivery aircraft so concurrent autonomous orders never duplicate a route.
+    # Reserve routes of any in-delivery aircraft or already-used journal intent_keys so G4 never
+    # duplicates a route in delivery or collides with a permanently occupied CONFIRMED intent_key.
+    occ_ids.extend(_journal_used_pairs(profile_id, model_id, engine_id))
     for row in existing_journal.get("intents") or ():
         orig = str(row.get("origin_id") or row.get("hub_id") or "").strip()
         dest = str(row.get("destination_id") or "").strip()
