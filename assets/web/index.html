@@ -487,7 +487,7 @@ footer strong { font-weight: 600; color: var(--aqua); }
 }
 @media (max-width:950px) { .route-notes {grid-template-columns:1fr;} .route-manual {grid-template-columns:1fr;} }
 </style>
-<link rel="stylesheet" href="/assets/cockpit120.css?v=20261204a">
+<link rel="stylesheet" href="/assets/cockpit120.css?v=20261206a">
 </head>
 <body>
 <a class="skip-link" href="#overview" data-t="Ir para o conteúdo">Ir para o conteúdo</a>
@@ -511,6 +511,7 @@ footer strong { font-weight: 600; color: var(--aqua); }
       <a href="#routes"><span class="index">04/</span><span data-t="Rotas e aeronaves">Rotas e aeronaves</span></a>
       <a href="#hubs"><span class="index">05/</span><span data-t="Hubs e Aeronaves">Hubs e Aeronaves</span></a>
       <a href="#purchase"><span class="index">06/</span><span data-t="Compra de Aeronaves">Compra de Aeronaves</span></a>
+      <a href="#training"><span class="index">07/</span><span data-t="Treinamento">Treinamento</span></a>
     </nav>
     <div class="side-actions">
       <span class="eyebrow" data-t="COMANDOS / CONTROLE">COMANDOS / CONTROLE</span>
@@ -921,6 +922,19 @@ footer strong { font-weight: 600; color: var(--aqua); }
     </header>
     <div id="purchaseAppRoot"></div>
     <footer><span data-t="Compras protegidas por conferência real no jogo e confirmação explícita.">Compras protegidas por conferência real no jogo e confirmação explícita.</span><strong>AM4 / PURCHASE CONTROL</strong></footer>
+  </main>
+  <main class="workspace settings-workspace" id="trainingView" hidden>
+    <div class="topline"><span class="path">AM4 / OPERATIONS / TRAINING</span><span data-t="TREINAMENTO DA EQUIPE">TREINAMENTO DA EQUIPE</span><span class="live">● STAFF TRAINING</span></div>
+    <header class="settings-hero">
+      <span class="eyebrow" data-t="COMPANY / STAFF / TRAINING">COMPANY / STAFF / TRAINING</span>
+      <h1>TREINAMENTO DA EQUIPE<span>.</span></h1>
+      <p data-t="Escolha onde o bot deve distribuir automaticamente os pontos de treinamento (TP), com ordem de prioridade, reserva de saldo e controle de cooldown de 24h (ex.: Hangar PAX).">
+        Escolha onde o bot deve distribuir automaticamente os pontos de treinamento (TP), com ordem de prioridade, reserva de saldo e controle de cooldown de 24h (ex.: Hangar PAX).
+      </p>
+      <a href="#overview" class="settings-back" data-t="← Voltar ao painel">← Voltar ao painel</a>
+    </header>
+    <div id="trainingAppRoot"></div>
+    <footer><span data-t="Distribuição controlada por conferência real de #tPoints e cooldown nativo do jogo.">Distribuição controlada por conferência real de #tPoints e cooldown nativo do jogo.</span><strong>AM4 / STAFF TRAINING</strong></footer>
   </main>
 </div>
 <script>
@@ -2231,14 +2245,16 @@ function activateWorkspaceFromHash() {
   const isRoutes = target === "#routes";
   const isHubs = target === "#hubs";
   const isPurchase = target === "#purchase";
-  $("overview").hidden = isSettings || isRoutes || isHubs || isPurchase;
+  const isTraining = target === "#training";
+  $("overview").hidden = isSettings || isRoutes || isHubs || isPurchase || isTraining;
   $("settingsView").hidden = !isSettings;
   $("routesView").hidden = !isRoutes;
   $("hubsView").hidden = !isHubs;
   if ($("purchaseView")) { $("purchaseView").hidden = !isPurchase; }
+  if ($("trainingView")) { $("trainingView").hidden = !isTraining; }
   if (isRoutes) { loadRoutes(); }
   if (isHubs) { loadHubs(); loadNativeDemand(); }
-  const current = isPurchase ? "#purchase" : isHubs ? "#hubs" : isRoutes ? "#routes" : isSettings ? "#parameters" : target === "#activity" ? "#activity" : "#overview";
+  const current = isTraining ? "#training" : isPurchase ? "#purchase" : isHubs ? "#hubs" : isRoutes ? "#routes" : isSettings ? "#parameters" : target === "#activity" ? "#activity" : "#overview";
   for (const link of document.querySelectorAll(".nav-list a")) {
     const selected = link.getAttribute("href") === current;
     link.classList.toggle("active", selected);
@@ -5006,7 +5022,7 @@ tick();
 setInterval(tick, 2000);
 (function () {
   const mod = document.createElement("script");
-  mod.src = "/assets/cockpit120.js?v=20261203h";
+  mod.src = "/assets/cockpit120.js?v=20261206a";
   mod.defer = true;
   document.body.appendChild(mod);
 })();

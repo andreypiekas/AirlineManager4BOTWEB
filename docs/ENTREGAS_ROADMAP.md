@@ -1,5 +1,12 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-06 — Distribuição Automática de Pontos de Treinamento (`Company > Staff > Training`) + nova aba `07/ Treinamento`
+
+- Mapeado ao vivo (somente leitura) todo o DOM real de `Company > Staff > Training` (`staff.php?nav=1` → `#btnTrain`), catalogando as **25 habilidades** nas **5 categorias** (`management`, `operation`, `events`, `service` com Hangar PAX `#24` de 2 TP e cooldown 24h via `#trainingCountdown`, e `cargo`).
+- Implementado `src/staff_training.py` (catálogo completo, `READ_TRAINING_JS`, `StaffTrainingStore`, controle duplo de cooldown ao vivo + local, motor de decisão por prioridade/reserva/nível alvo e `run_staff_training_cycle` opt-in com confirmação pós-clique e alerta Telegram), integrado em `src/bot.py` (`_cycle()` + `request_staff_training_refresh()`) e exposto em `src/web.py` (`GET /api/staff/training`, `POST /api/staff/training`, `POST /api/staff/training/refresh`).
+- Criada a aba **`07/ Treinamento`** (`#trainingView`) em `assets/web/index.html` (`?v=20261206a`), `assets/web/js/cockpit120.js` e `assets/web/css/cockpit120.css` (6 colunas na barra mobile), com preset em 1 clique **«Focar só em Hangar PAX (24h)»**, seleção/prioridade/nível alvo/intervalo para todas as 25 habilidades, leitura ao vivo e histórico de aplicações.
+- Validado com `tests/test_staff_training.py` + suíte UI/layout (`58/58` pytest aprovados), `node --check`, `ruff check`, `compileall` e E2E ao vivo em Chrome headless (`1440px`, `390px` e `360px` com `0px` de overflow e `0` erros JS). Publicado na branch de trabalho `codex/autonomia-a0-a1-20261122`, aguardando autorização explícita do operador para sincronizar na `main` e implantar no Raspberry Pi.
+
 ## 2026-12-04 — Layout mobile responsivo (`≤ 800px`) com barra inferior fixa e zero overflow horizontal
 
 - Reformulado o CSS responsivo em `assets/web/css/cockpit120.css` (`?v=20261204a` e `viewport-fit=cover` em `assets/web/index.html`):

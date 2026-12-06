@@ -44,6 +44,7 @@
     layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
     barChart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
     radar: '<path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/>',
+    award: '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
   };
 
   function svgIcon(name, small) {
@@ -2445,6 +2446,7 @@
       { group: "Navegação", icon: "route", title: "Rotas e aeronaves", meta: "#routes", kw: "malha frota duplicidades", run: () => { location.hash = "#routes"; } },
       { group: "Navegação", icon: "building", title: "Hubs e Aeronaves", meta: "#hubs", kw: "bases cockpit 120 expansao demanda", run: () => { location.hash = "#hubs"; } },
       { group: "Navegação", icon: "plane", title: "Compra de Aeronaves (Gate G3)", meta: "#purchase", kw: "comprar encomenda a380 motor teto politica", run: () => { location.hash = "#purchase"; } },
+      { group: "Navegação", icon: "award", title: "Treinamento da Equipe (TP)", meta: "#training", kw: "treinamento training staff pontos hangar combustivel co2 cargo", run: () => { location.hash = "#training"; } },
 
       // Parameter tabs
       { group: "Parâmetros", icon: "fuel", title: "Mercado · Combustível, CO₂ e ciclos", meta: "Aba", kw: "fuel preco estoque percentil ciclo intervalo", run: () => openSettingsTab("Mercado") },
@@ -2633,6 +2635,7 @@
       "#routes": "route",
       "#hubs": "building",
       "#purchase": "plane",
+      "#training": "award",
     };
     for (const link of Array.from(document.querySelectorAll(".nav-list a"))) {
       if (link.querySelector(".efb-ico")) continue;
@@ -2688,8 +2691,531 @@
     setInterval(updateClocks, 1000);
   }
 
+  // =========================================================================
+  // 5. DEDICATED STAFF TRAINING HUB (#trainingView)
+  // =========================================================================
+  function mountTrainingView() {
+    const root = document.getElementById("trainingAppRoot");
+    if (!root || root.dataset.mounted === "1") return;
+    root.dataset.mounted = "1";
+
+    let reportData = null;
+    let draftPlan = null;
+    let activeCategory = "all";
+
+    const STATUS_LABELS = {
+      pronto: "Pronto para aplicar no próximo ciclo",
+      distribuicao_desligada: "Distribuição automática desligada",
+      nenhuma_habilidade_selecionada: "Selecione ao menos uma habilidade abaixo",
+      aguardando_leitura_do_jogo: "Aguardando primeira leitura do jogo",
+      em_cooldown: "Aguardando cooldown (ex.: 24h do Hangar)",
+      pontos_insuficientes: "Pontos disponíveis insuficientes (ou reserva atingida)",
+      habilidade_bloqueada: "Habilidade bloqueada (pré-requisito pendente no jogo)",
+      nivel_alvo_atingido: "Nível alvo configurado já foi atingido",
+      habilidade_no_maximo: "Habilidade(s) selecionada(s) já no nível máximo",
+      botao_indisponivel: "Botão de treino indisponível no jogo no momento",
+    };
+
+    function fmtCd(seconds) {
+      const s = Math.max(0, Math.round(Number(seconds || 0)));
+      if (!s) return "Pronto";
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
+    }
+
+    function fmtWhen(ts) {
+      if (!ts) return "—";
+      try {
+        return new Date(Number(ts) * 1000).toLocaleString("pt-BR", {
+          day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+        });
+      } catch (_e) {
+        return "—";
+      }
+    }
+
+    const wrap = el("div", "c120-purchase-wrap");
+    const kpiGrid = el("div", "c120-grid");
+    wrap.appendChild(kpiGrid);
+
+    // Card 1: Global controls & quick Hangar preset
+    const ctrlCard = el("section", "c120-pcard");
+    const ctrlHead = el("div", "c120-pcard-head");
+    const ctrlLeft = el("div");
+    ctrlLeft.appendChild(el("h2", "", "1 · Controle da Distribuição Automática"));
+    ctrlLeft.appendChild(el("p", "", "Ative a automação, defina reserva mínima de pontos e escolha as habilidades prioritárias abaixo."));
+    const ctrlHeadBtns = el("div", "c120-actions");
+    const btnRefresh = elIcon("button", "c120-btn c120-btn-sm", "refresh", "Ler agora do jogo", true);
+    btnRefresh.type = "button";
+    ctrlHeadBtns.appendChild(btnRefresh);
+    ctrlHead.appendChild(ctrlLeft);
+    ctrlHead.appendChild(ctrlHeadBtns);
+    ctrlCard.appendChild(ctrlHead);
+
+    const togglesGrid = el("div", "c120-toggles-grid");
+    const makeToggle = (title, sub, iconName) => {
+      const lab = el("label", "c120-toggle-item");
+      const info = el("div");
+      info.appendChild(elIcon("strong", "", iconName, title, true));
+      info.appendChild(el("small", "", sub));
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      lab.appendChild(info);
+      lab.appendChild(chk);
+      togglesGrid.appendChild(lab);
+      return chk;
+    };
+    const chkEnabled = makeToggle(
+      "Ativar distribuição automática de TP",
+      "Aplica pontos automaticamente conforme a fila abaixo",
+      "award"
+    );
+    const chkNotify = makeToggle(
+      "Avisar no Telegram ao aplicar",
+      "Envia notificação com habilidade, nível e pontos restantes",
+      "bell"
+    );
+    ctrlCard.appendChild(togglesGrid);
+
+    const formGrid = el("div", "c120-form-grid");
+    const makeNumField = (labelText, helpText, minVal, maxVal) => {
+      const box = el("div", "c120-field");
+      box.appendChild(el("label", "", labelText));
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.min = String(minVal);
+      inp.max = String(maxVal);
+      box.appendChild(inp);
+      box.appendChild(el("small", "", helpText));
+      formGrid.appendChild(box);
+      return inp;
+    };
+    const inpReserve = makeNumField("Reserva mínima de pontos (TP)", "Saldo de TP que o bot nunca gasta", 0, 10000);
+    const inpMaxCycle = makeNumField("Máx. aplicações por ciclo", "Quantos cliques de treino por ciclo (padrão: 1)", 1, 25);
+    ctrlCard.appendChild(formGrid);
+
+    const ctrlActions = el("div", "c120-actions");
+    const btnSave = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar plano de treinamento", true);
+    btnSave.type = "button";
+    const btnPresetHangar = elIcon("button", "c120-btn", "target", "Focar só em Hangar PAX (24h)", true);
+    btnPresetHangar.type = "button";
+    const btnClearAll = elIcon("button", "c120-btn c120-btn-danger", "ban", "Desmarcar todas", true);
+    btnClearAll.type = "button";
+    ctrlActions.appendChild(btnSave);
+    ctrlActions.appendChild(btnPresetHangar);
+    ctrlActions.appendChild(btnClearAll);
+    ctrlCard.appendChild(ctrlActions);
+
+    const statusMsg = el("div", "c120-status-msg");
+    ctrlCard.appendChild(statusMsg);
+    wrap.appendChild(ctrlCard);
+
+    // Card 2: All 25 skills grouped by the 5 game categories
+    const skillsCard = el("section", "c120-pcard");
+    const skillsHead = el("div", "c120-pcard-head");
+    const skillsLeft = el("div");
+    skillsLeft.appendChild(el("h2", "", "2 · Habilidades do Jogo (25 opções em 5 abas)"));
+    skillsLeft.appendChild(el("p", "", "Marque onde deseja investir pontos e ordene a prioridade (#1 é aplicada primeiro). Cooldowns nativos (ex.: 24h do Hangar) são respeitados automaticamente."));
+    skillsHead.appendChild(skillsLeft);
+    skillsCard.appendChild(skillsHead);
+
+    const catBar = el("div", "c120-subtabs");
+    skillsCard.appendChild(catBar);
+
+    const skillList = el("div", "c120-train-list");
+    skillsCard.appendChild(skillList);
+    wrap.appendChild(skillsCard);
+
+    // Card 3: History
+    const histCard = el("section", "c120-pcard");
+    const histHead = el("div", "c120-pcard-head");
+    const histLeft = el("div");
+    histLeft.appendChild(el("h2", "", "3 · Histórico de Pontos Aplicados"));
+    histLeft.appendChild(el("p", "", "Registro persistente de cada ponto distribuído automaticamente."));
+    histHead.appendChild(histLeft);
+    histCard.appendChild(histHead);
+    const histWrap = el("div", "c120-table-wrap");
+    histCard.appendChild(histWrap);
+    wrap.appendChild(histCard);
+
+    root.appendChild(wrap);
+
+    function clonePlan(plan) {
+      const p = plan || {};
+      return {
+        enabled: !!p.enabled,
+        min_points_reserve: Number(p.min_points_reserve || 0),
+        max_spends_per_cycle: Number(p.max_spends_per_cycle || 1),
+        notify_telegram: p.notify_telegram !== false,
+        targets: Array.isArray(p.targets) ? p.targets.map((t, i) => ({
+          skill_id: String(t.skill_id),
+          enabled: t.enabled !== false,
+          priority: Number(t.priority || (i + 1)),
+          target_level: t.target_level != null ? Number(t.target_level) : null,
+          cooldown_hours: Number(t.cooldown_hours || 0),
+        })) : [],
+      };
+    }
+
+    function reindexPriorities() {
+      draftPlan.targets.sort((a, b) => a.priority - b.priority);
+      draftPlan.targets.forEach((t, i) => { t.priority = i + 1; });
+    }
+
+    function getTarget(sid) {
+      return draftPlan.targets.find((t) => t.skill_id === String(sid)) || null;
+    }
+
+    function toggleSkill(skill, checked) {
+      const sid = String(skill.skill_id);
+      if (checked) {
+        if (!getTarget(sid)) {
+          draftPlan.targets.push({
+            skill_id: sid,
+            enabled: true,
+            priority: draftPlan.targets.length + 1,
+            target_level: null,
+            cooldown_hours: Number(skill.default_cooldown_hours || 0),
+          });
+        }
+      } else {
+        draftPlan.targets = draftPlan.targets.filter((t) => t.skill_id !== sid);
+      }
+      reindexPriorities();
+      renderSkills();
+    }
+
+    function moveTarget(sid, delta) {
+      reindexPriorities();
+      const idx = draftPlan.targets.findIndex((t) => t.skill_id === String(sid));
+      const next = idx + delta;
+      if (idx < 0 || next < 0 || next >= draftPlan.targets.length) return;
+      const tmp = draftPlan.targets[idx];
+      draftPlan.targets[idx] = draftPlan.targets[next];
+      draftPlan.targets[next] = tmp;
+      draftPlan.targets.forEach((t, i) => { t.priority = i + 1; });
+      renderSkills();
+    }
+
+    function renderKpis() {
+      kpiGrid.replaceChildren();
+      const d = reportData || {};
+      const pts = d.available_points;
+      const hangar = (d.skills || []).find((s) => s.skill_id === "24");
+      const enabled = !!(d.plan && d.plan.enabled);
+      const nextTgt = d.next_target;
+      const reasonTxt = STATUS_LABELS[d.status_reason] || d.status_reason || "—";
+
+      const c1 = el("div", "c120-card");
+      c1.appendChild(el("div", "c120-card-label", "Pontos Disponíveis (TP)"));
+      c1.appendChild(el("div", "c120-card-value", pts != null ? (pts + " TP") : "—"));
+      c1.appendChild(el("div", "c120-card-sub", "Reserva configurada: " + ((d.plan && d.plan.min_points_reserve) || 0) + " TP"));
+      kpiGrid.appendChild(c1);
+
+      const c2 = el("div", "c120-card");
+      c2.appendChild(el("div", "c120-card-label", "Automação de Treinamento"));
+      c2.appendChild(el("div", "c120-card-value", enabled ? "ATIVA" : "DESLIGADA"));
+      const b2 = el("span", "c120-badge " + (enabled ? (nextTgt ? "c120-ok" : "c120-warning") : "c120-blocked"),
+        nextTgt ? ("Próximo: " + nextTgt.title.split("(")[0].trim()) : reasonTxt);
+      c2.appendChild(b2);
+      kpiGrid.appendChild(c2);
+
+      const c3 = el("div", "c120-card");
+      c3.appendChild(el("div", "c120-card-label", "Hangar PAX (24h)"));
+      const hLvl = hangar && hangar.level != null ? ("Nível " + hangar.level + " / ∞") : "Aguardando leitura";
+      c3.appendChild(el("div", "c120-card-value", hLvl));
+      const hCd = hangar ? Number(hangar.cooldown_remaining_seconds || 0) : 0;
+      const b3 = el("span", "c120-badge " + (hCd > 0 ? "c120-warning" : "c120-ok"),
+        hCd > 0 ? ("Cooldown: " + fmtCd(hCd)) : "Liberado (2 TP)");
+      c3.appendChild(b3);
+      kpiGrid.appendChild(c3);
+
+      const c4 = el("div", "c120-card");
+      c4.appendChild(el("div", "c120-card-label", "Última Leitura do Jogo"));
+      c4.appendChild(el("div", "c120-card-value", d.observed_at ? fmtWhen(d.observed_at) : "Pendente"));
+      const selCount = (d.plan && Array.isArray(d.plan.targets)) ? d.plan.targets.filter((t) => t.enabled !== false).length : 0;
+      c4.appendChild(el("div", "c120-card-sub", selCount + " habilidade(s) selecionada(s) no plano"));
+      kpiGrid.appendChild(c4);
+    }
+
+    function renderCategoryBar() {
+      catBar.replaceChildren();
+      const skills = (reportData && reportData.skills) || [];
+      const cats = [{ id: "all", label: "Todas (" + skills.length + ")" }].concat(
+        ((reportData && reportData.categories) || []).map((c) => ({
+          id: c.id,
+          label: c.label.split("(")[0].trim() + " (" + skills.filter((s) => s.category === c.id).length + ")",
+        }))
+      );
+      for (const c of cats) {
+        const b = el("button", "c120-btn c120-btn-sm" + (activeCategory === c.id ? " is-active" : ""), c.label);
+        b.type = "button";
+        b.addEventListener("click", () => {
+          activeCategory = c.id;
+          renderCategoryBar();
+          renderSkills();
+        });
+        catBar.appendChild(b);
+      }
+    }
+
+    function renderSkills() {
+      skillList.replaceChildren();
+      const allSkills = (reportData && reportData.skills) || [];
+      const filtered = activeCategory === "all"
+        ? allSkills
+        : allSkills.filter((s) => s.category === activeCategory);
+
+      // Sort selected items first when viewing "Todas" so user sees their priority queue clearly
+      const ordered = filtered.slice().sort((a, b) => {
+        const ta = getTarget(a.skill_id);
+        const tb = getTarget(b.skill_id);
+        if (activeCategory === "all") {
+          if (ta && tb) return ta.priority - tb.priority;
+          if (ta) return -1;
+          if (tb) return 1;
+        }
+        return 0;
+      });
+
+      for (const sk of ordered) {
+        const tgt = getTarget(sk.skill_id);
+        const isSel = !!tgt;
+        const row = el("div", "c120-train-item" + (isSel ? " is-selected" : "") + (sk.maxed ? " is-maxed" : ""));
+
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.className = "c120-train-check";
+        chk.checked = isSel;
+        chk.setAttribute("aria-label", "Selecionar " + sk.title);
+        chk.addEventListener("change", () => toggleSkill(sk, chk.checked));
+        row.appendChild(chk);
+
+        const info = el("div", "c120-train-info");
+        const titleRow = el("div", "c120-train-title");
+        if (isSel) {
+          titleRow.appendChild(el("span", "c120-badge c120-ok", "#" + tgt.priority));
+        }
+        titleRow.appendChild(document.createTextNode(sk.title));
+        info.appendChild(titleRow);
+        info.appendChild(el("div", "c120-train-desc", sk.description + (sk.requirement ? (" · " + sk.requirement) : "")));
+
+        const meta = el("div", "c120-train-meta");
+        meta.appendChild(el("span", "c120-badge", sk.category_label));
+        const lvlTxt = sk.level != null
+          ? ("Nível " + sk.level + "/" + (sk.max_level != null ? sk.max_level : "∞"))
+          : ("Máx. " + (sk.max_level != null ? sk.max_level : "∞"));
+        meta.appendChild(el("span", "c120-badge", lvlTxt));
+        meta.appendChild(el("span", "c120-badge", sk.cost + " TP"));
+        if (sk.default_cooldown_hours > 0) {
+          meta.appendChild(el("span", "c120-badge c120-warning", "Cooldown " + sk.default_cooldown_hours + "h"));
+        }
+        if (sk.cooldown_remaining_seconds > 0) {
+          meta.appendChild(el("span", "c120-badge c120-warning", "Aguardando " + fmtCd(sk.cooldown_remaining_seconds)));
+        } else if (sk.maxed) {
+          meta.appendChild(el("span", "c120-badge c120-ok", "NO MÁXIMO"));
+        } else if (sk.locked) {
+          meta.appendChild(el("span", "c120-badge c120-blocked", "BLOQUEADA"));
+        } else if (sk.has_button) {
+          meta.appendChild(el("span", "c120-badge c120-ok", "DISPONÍVEL"));
+        }
+        info.appendChild(meta);
+        row.appendChild(info);
+
+        const controls = el("div", "c120-train-controls");
+        if (isSel) {
+          const btnUp = el("button", "c120-btn c120-btn-sm", "↑");
+          btnUp.type = "button";
+          btnUp.title = "Subir prioridade";
+          btnUp.disabled = tgt.priority <= 1;
+          btnUp.addEventListener("click", () => moveTarget(sk.skill_id, -1));
+
+          const btnDn = el("button", "c120-btn c120-btn-sm", "↓");
+          btnDn.type = "button";
+          btnDn.title = "Descer prioridade";
+          btnDn.disabled = tgt.priority >= draftPlan.targets.length;
+          btnDn.addEventListener("click", () => moveTarget(sk.skill_id, 1));
+
+          const lvlWrap = el("label", "c120-train-mini", "Alvo");
+          const lvlInp = document.createElement("input");
+          lvlInp.type = "number";
+          lvlInp.min = "0";
+          lvlInp.placeholder = "∞";
+          lvlInp.value = tgt.target_level != null ? String(tgt.target_level) : "";
+          lvlInp.addEventListener("change", () => {
+            const v = parseInt(lvlInp.value, 10);
+            tgt.target_level = Number.isFinite(v) && v > 0 ? v : null;
+          });
+          lvlWrap.appendChild(lvlInp);
+
+          const cdWrap = el("label", "c120-train-mini", "Intervalo (h)");
+          const cdInp = document.createElement("input");
+          cdInp.type = "number";
+          cdInp.min = String(sk.default_cooldown_hours || 0);
+          cdInp.max = "720";
+          cdInp.step = "1";
+          cdInp.value = String(tgt.cooldown_hours || sk.default_cooldown_hours || 0);
+          cdInp.addEventListener("change", () => {
+            const v = parseFloat(cdInp.value);
+            const floor = Number(sk.default_cooldown_hours || 0);
+            tgt.cooldown_hours = Number.isFinite(v) ? Math.max(floor, v) : floor;
+            cdInp.value = String(tgt.cooldown_hours);
+          });
+          cdWrap.appendChild(cdInp);
+
+          controls.appendChild(btnUp);
+          controls.appendChild(btnDn);
+          controls.appendChild(lvlWrap);
+          controls.appendChild(cdWrap);
+        }
+        row.appendChild(controls);
+        skillList.appendChild(row);
+      }
+    }
+
+    function renderHistory() {
+      histWrap.replaceChildren();
+      const rows = (reportData && reportData.history) || [];
+      if (!rows.length) {
+        histWrap.appendChild(el("p", "c120-card-sub", "Nenhum ponto de treinamento aplicado automaticamente ainda."));
+        return;
+      }
+      const tbl = el("table", "c120-table");
+      const thead = el("thead");
+      const hr = el("tr");
+      for (const h of ["Data/Hora", "Habilidade", "Nível", "Pontos", "Saldo Restante"]) {
+        hr.appendChild(el("th", "", h));
+      }
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+      const tbody = el("tbody");
+      for (const item of rows) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", fmtWhen(item.at)));
+        tr.appendChild(el("td", "", item.title || ("#" + item.skill_id)));
+        tr.appendChild(el("td", "", (item.level_before != null ? item.level_before : "?") + " → " + (item.level_after != null ? item.level_after : "?")));
+        tr.appendChild(el("td", "", "-" + (item.points_spent || 0) + " TP"));
+        tr.appendChild(el("td", "", (item.remaining_points != null ? item.remaining_points : "—") + " TP"));
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      histWrap.appendChild(tbl);
+    }
+
+    function hydrateFormFromDraft() {
+      chkEnabled.checked = !!draftPlan.enabled;
+      chkNotify.checked = !!draftPlan.notify_telegram;
+      inpReserve.value = String(draftPlan.min_points_reserve || 0);
+      inpMaxCycle.value = String(draftPlan.max_spends_per_cycle || 1);
+    }
+
+    async function loadTraining() {
+      try {
+        reportData = await fetchJson("/api/staff/training");
+        draftPlan = clonePlan(reportData.plan);
+        hydrateFormFromDraft();
+        renderKpis();
+        renderCategoryBar();
+        renderSkills();
+        renderHistory();
+      } catch (err) {
+        statusMsg.className = "c120-status-msg err";
+        statusMsg.textContent = "Falha ao carregar dados de treinamento: " + err.message;
+      }
+    }
+
+    btnPresetHangar.setAttribute("data-train-action", "preset-hangar");
+    btnPresetHangar.addEventListener("click", () => {
+      if (!draftPlan) return;
+      draftPlan.enabled = true;
+      draftPlan.max_spends_per_cycle = 1;
+      draftPlan.targets = [{
+        skill_id: "24",
+        enabled: true,
+        priority: 1,
+        target_level: null,
+        cooldown_hours: 24,
+      }];
+      hydrateFormFromDraft();
+      activeCategory = "all";
+      renderCategoryBar();
+      renderSkills();
+      statusMsg.className = "c120-status-msg ok";
+      statusMsg.textContent = "Preset aplicado: somente Hangar PAX (+1 vaga a cada 24h · 2 TP). Clique em «Salvar plano de treinamento» para confirmar.";
+    });
+
+    btnClearAll.addEventListener("click", () => {
+      if (!draftPlan) return;
+      draftPlan.targets = [];
+      renderSkills();
+      statusMsg.className = "c120-status-msg";
+      statusMsg.textContent = "Todas as habilidades desmarcadas no rascunho. Clique em «Salvar plano» para aplicar.";
+    });
+
+    btnSave.setAttribute("data-train-action", "save");
+    btnSave.addEventListener("click", async () => {
+      if (!draftPlan) return;
+      draftPlan.enabled = !!chkEnabled.checked;
+      draftPlan.notify_telegram = !!chkNotify.checked;
+      draftPlan.min_points_reserve = Math.max(0, parseInt(inpReserve.value, 10) || 0);
+      draftPlan.max_spends_per_cycle = Math.max(1, Math.min(25, parseInt(inpMaxCycle.value, 10) || 1));
+      reindexPriorities();
+      btnSave.disabled = true;
+      statusMsg.className = "c120-status-msg";
+      statusMsg.textContent = "Salvando plano de treinamento…";
+      try {
+        const data = await postJson("/api/staff/training", draftPlan);
+        reportData = data.training;
+        draftPlan = clonePlan(reportData.plan);
+        hydrateFormFromDraft();
+        renderKpis();
+        renderCategoryBar();
+        renderSkills();
+        renderHistory();
+        statusMsg.className = "c120-status-msg ok";
+        statusMsg.textContent = data.message || "Plano salvo com sucesso.";
+      } catch (err) {
+        statusMsg.className = "c120-status-msg err";
+        statusMsg.textContent = "Erro ao salvar: " + err.message;
+      } finally {
+        btnSave.disabled = false;
+      }
+    });
+
+    btnRefresh.addEventListener("click", async () => {
+      btnRefresh.disabled = true;
+      statusMsg.className = "c120-status-msg";
+      statusMsg.textContent = "Consultando Company > Staff > Training no jogo (somente leitura)…";
+      try {
+        const data = await postJson("/api/staff/training/refresh", {});
+        reportData = data.report || data;
+        draftPlan = clonePlan(reportData.plan);
+        hydrateFormFromDraft();
+        renderKpis();
+        renderCategoryBar();
+        renderSkills();
+        renderHistory();
+        statusMsg.className = "c120-status-msg ok";
+        statusMsg.textContent = "Leitura ao vivo atualizada (" + (reportData.available_points != null ? reportData.available_points + " TP" : "OK") + ").";
+      } catch (err) {
+        statusMsg.className = "c120-status-msg err";
+        statusMsg.textContent = "Erro ao consultar o jogo: " + err.message;
+      } finally {
+        btnRefresh.disabled = false;
+      }
+    });
+
+    function onHash() {
+      if (location.hash === "#training") loadTraining();
+    }
+    window.addEventListener("hashchange", onHash);
+    if (location.hash === "#training") loadTraining();
+  }
+
   function boot() {
-    for (const fn of [initAvionicsShell, enhanceSettingsView, organizeHubsView, mountPurchaseView]) {
+    for (const fn of [initAvionicsShell, enhanceSettingsView, organizeHubsView, mountPurchaseView, mountTrainingView]) {
       try {
         fn();
       } catch (err) {

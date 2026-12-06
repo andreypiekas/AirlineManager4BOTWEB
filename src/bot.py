@@ -272,6 +272,11 @@ class Bot:
     ) -> tuple[str, Optional[dict]]:
         return self._request_diagnostic_probe(order, timeout)
 
+    def request_staff_training_refresh(
+        self, timeout: float = 35.0,
+    ) -> tuple[str, Optional[dict]]:
+        return self._request_diagnostic_probe(("staff_training_refresh", None), timeout)
+
     def _request_diagnostic_probe(
         self, target: str | AircraftPreviewRequest | RouteObservationRequest | None, timeout: float,
     ) -> tuple[str, Optional[dict]]:
@@ -335,6 +340,11 @@ class Bot:
                     report = read_order_hub_options(self, model_id=target[1])
                     self._require_observation_session()
                     self._verify_observation_company()
+                elif isinstance(target, tuple) and len(target) == 2 and target[0] == "staff_training_refresh":
+                    from staff_training import build_training_report, run_staff_training_cycle
+
+                    run_staff_training_cycle(self, force_read=True, read_only=True)
+                    report = build_training_report()
                 elif isinstance(target, AssistedOrderRequest):
                     self._require_observation_session()
                     self._verify_observation_company()
@@ -938,6 +948,9 @@ class Bot:
                     lambda: evaluate_and_execute_autonomous_aircraft(self),
                     "avaliar compra autônoma de aeronave (G4)",
                 )
+        from staff_training import run_staff_training_cycle
+
+        self._guard(lambda: run_staff_training_cycle(self), "conferir e distribuir pontos de treinamento")
         if (self.config.get_bool("investment", "planning_enabled")
                 and opt("telegram_expansion")):
             from expansion_alerts import publish_expansion_alert
@@ -1135,6 +1148,8 @@ class Bot:
                                 minimum_idle = ROUTE_OBSERVATION_MIN_IDLE_SECONDS
                             elif isinstance(queued_target, tuple) and queued_target[:1] == ("delivery_hubs",):
                                 minimum_idle = DELIVERY_HUBS_MIN_IDLE_SECONDS
+                            elif isinstance(queued_target, tuple) and queued_target[:1] == ("staff_training_refresh",):
+                                minimum_idle = 15.0
                             elif isinstance(queued_target, AssistedOrderRequest):
                                 minimum_idle = ASSISTED_ORDER_MIN_IDLE_SECONDS
                             if deadline - time.monotonic() < minimum_idle:

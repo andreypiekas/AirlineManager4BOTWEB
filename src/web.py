@@ -642,6 +642,25 @@ class WebDashboard:
             return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
         return self._admin_probe_result(lambda: self.bot.request_route_observation(routes))
 
+    def staff_training(self) -> dict:
+        from staff_training import build_training_report
+        return build_training_report()
+
+    def update_staff_training(self, payload: dict) -> tuple[int, dict]:
+        from staff_training import StaffTrainingStore, build_training_report
+        try:
+            StaffTrainingStore().save_plan(payload)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        return HTTPStatus.OK, {
+            "ok": True,
+            "message": "Plano de distribuição de pontos de treinamento salvo.",
+            "training": build_training_report(),
+        }
+
+    def refresh_staff_training(self) -> tuple[int, dict]:
+        return self._admin_probe_result(lambda: self.bot.request_staff_training_refresh())
+
     def delivery_hub_options(self, payload: dict) -> tuple[int, dict]:
         model_id = payload.get("model_id", "2")
         if (not set(payload) <= {"model_id"} or type(model_id) is not str
@@ -1621,6 +1640,8 @@ class WebDashboard:
                     return self._json(dashboard.investment_calibration())
                 if url.path == "/api/investment/orders":
                     return self._json(dashboard.investment_orders())
+                if url.path == "/api/staff/training":
+                    return self._json(dashboard.staff_training())
                 if url.path == "/api/fleet/replacement-analysis":
                     params = parse_qs(url.query)
                     raw_cost = params.get("hangar_slot_cost", ["181000000"])[0]
@@ -1678,6 +1699,7 @@ class WebDashboard:
                     "/api/investment/policy", "/api/investment/stop", "/api/investment/approve",
                     "/api/research/demand/request",
                     "/api/account/credentials", "/api/account/telegram-detect-chat",
+                    "/api/staff/training", "/api/staff/training/refresh",
                 )
                 if (not self._allowed(require_token=admin_probe,
                                       allow_query_token=not (admin_probe or protected_action))
@@ -1734,6 +1756,12 @@ class WebDashboard:
                     return self._json(report, status)
                 elif path == "/api/account/telegram-detect-chat":
                     status, report = dashboard.detect_telegram_chat(payload)
+                    return self._json(report, status)
+                elif path == "/api/staff/training":
+                    status, report = dashboard.update_staff_training(payload)
+                    return self._json(report, status)
+                elif path == "/api/staff/training/refresh":
+                    status, report = dashboard.refresh_staff_training()
                     return self._json(report, status)
                 elif path == "/api/routes":
                     ok, message = dashboard.update_routes(payload)

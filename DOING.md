@@ -1,5 +1,18 @@
 # DOING — Registro de Alterações
 
+## 2026-12-06 — Distribuição Automática de Pontos de Treinamento (Company > Staff > Training) com controle de cooldown 24h e nova aba `07/ Treinamento`
+
+- **Mapeamento ao vivo do DOM real de `Company > Staff > Training` (`staff.php?nav=1` → `#btnTrain` / `staff_train.php`):**
+  - Mapeadas todas as **25 habilidades de treinamento** distribuídas nas **5 categorias** do jogo (`management` 6, `operation` 9, `events` 1, `service` 6 incluindo **Hangar PAX** `#24`, `cargo` 3), com seletores reais (`#tPoints`, `#skill_level_<N>`, `button.train-btn[data-type="<N>"]`, `#trainingCountdown .countdown_amount`), custos (`1 TP` / `2 TP`), limites (`N` / `∞`) e trava nativa de **24h** do Hangar PAX (`#24`).
+- **Novo módulo de backend (`src/staff_training.py`) e integração no worker (`src/bot.py`) e API (`src/web.py`):**
+  - `StaffTrainingStore` persiste por perfil o plano do operador (`staff_training_plan.json`, **desligado por padrão `enabled=False`**) e o estado/histórico (`staff_training_state.json`).
+  - Controle duplo de cooldown (`compute_skill_cooldown_remaining()`): combina o cronômetro ao vivo `#trainingCountdown` do jogo com a janela local `last_spent_at + cooldown_hours * 3600` (mínimo obrigatório de 24h para `#24` Hangar PAX), evitando abrir `staff.php` à toa durante o cooldown (`should_poll_training_now()`).
+  - Motor de decisão por prioridade (`select_next_training_target()`): respeita ordem de prioridade, nível alvo opcional (`target_level`), reserva mínima de pontos (`min_points_reserve`), limite por ciclo (`max_spends_per_cycle`), `dry_run`, conferência de saldo/nível pós-clique e notificação no Telegram.
+  - Endpoints autenticados em `src/web.py`: `GET /api/staff/training`, `POST /api/staff/training` e `POST /api/staff/training/refresh` (protegidos por `X-AM4: 1` e token na LAN).
+- **Nova aba `07/ Treinamento` (`assets/web/index.html` `?v=20261206a`, `assets/web/js/cockpit120.js`, `assets/web/css/cockpit120.css`):**
+  - 4 KPIs (Pontos disponíveis, Automação, Próximo alvo/status, Última leitura), preset em 1 clique **«Focar só em Hangar PAX (24h)»**, filtro pelas 5 categorias, reordenação de prioridade (`↑`/`↓`), nível alvo e intervalo por habilidade, botão de leitura ao vivo e tabela de histórico, integrado à Paleta `Ctrl+K` e à barra inferior mobile (6 abas, `0px` de overflow).
+- **Validação:** `tests/test_staff_training.py` (7 novos testes unitários e de API) + suíte UI/layout (`58/58` pytest aprovados), `node --check`, `ruff check`, `compileall`, e teste E2E ao vivo em Chrome headless (`1440px`, `390px` e `360px`, `0px` de overflow, `0` erros de console JS e persistência validada do preset Hangar PAX 24h). Enviado na branch de trabalho `codex/autonomia-a0-a1-20261122` (sem merge em `main` nem deploy no Raspberry Pi sem autorização).
+
 ## 2026-12-04 — Reformulação completa do layout mobile (`≤ 800px`) e correção de overflow em Compra de Aeronaves
 
 - **Layout mobile nativo e sem overflow horizontal (`assets/web/css/cockpit120.css`, `assets/web/index.html` `?v=20261204a`, `viewport-fit=cover`):**
