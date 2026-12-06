@@ -2899,6 +2899,23 @@
       renderSkills();
     }
 
+    function liveCdSec(sk) {
+      if (!sk) return 0;
+      if (typeof sk.next_available_at === "number" && Number.isFinite(sk.next_available_at)) {
+        return Math.max(0, Math.ceil(sk.next_available_at - Date.now() / 1000));
+      }
+      return Math.max(0, Number(sk.cooldown_remaining_seconds || 0));
+    }
+
+    function fmtClock(epochSec) {
+      if (typeof epochSec !== "number" || !Number.isFinite(epochSec)) return "";
+      try {
+        return new Date(epochSec * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      } catch (_e) {
+        return "";
+      }
+    }
+
     function renderKpis() {
       kpiGrid.replaceChildren();
       const d = reportData || {};
@@ -2917,8 +2934,19 @@
       const c2 = el("div", "c120-card");
       c2.appendChild(el("div", "c120-card-label", "Automação de Treinamento"));
       c2.appendChild(el("div", "c120-card-value", enabled ? "ATIVA" : "DESLIGADA"));
-      const b2 = el("span", "c120-badge " + (enabled ? (nextTgt ? "c120-ok" : "c120-warning") : "c120-blocked"),
-        nextTgt ? ("Próximo: " + nextTgt.title.split("(")[0].trim()) : reasonTxt);
+      const soonestCdSkill = (d.skills || [])
+        .filter((s) => s.selected && liveCdSec(s) > 0 && typeof s.next_available_at === "number")
+        .sort((a, b) => a.next_available_at - b.next_available_at)[0];
+      const b2Text = nextTgt
+        ? ("Próximo: " + nextTgt.title.split("(")[0].trim())
+        : (d.status_reason === "em_cooldown" && soonestCdSkill
+          ? ("Em cooldown · " + fmtCd(liveCdSec(soonestCdSkill)))
+          : reasonTxt);
+      const b2 = el("span", "c120-badge " + (enabled ? (nextTgt ? "c120-ok" : "c120-warning") : "c120-blocked"), b2Text);
+      if (!nextTgt && d.status_reason === "em_cooldown" && soonestCdSkill) {
+        b2.setAttribute("data-cd-until", String(soonestCdSkill.next_available_at));
+        b2.setAttribute("data-cd-prefix", "Em cooldown · ");
+      }
       c2.appendChild(b2);
       kpiGrid.appendChild(c2);
 
@@ -2926,10 +2954,17 @@
       c3.appendChild(el("div", "c120-card-label", "Hangar PAX (24h)"));
       const hLvl = hangar && hangar.level != null ? ("Nível " + hangar.level + " / ∞") : "Aguardando leitura";
       c3.appendChild(el("div", "c120-card-value", hLvl));
-      const hCd = hangar ? Number(hangar.cooldown_remaining_seconds || 0) : 0;
+      const hCd = liveCdSec(hangar);
       const b3 = el("span", "c120-badge " + (hCd > 0 ? "c120-warning" : "c120-ok"),
         hCd > 0 ? ("Cooldown: " + fmtCd(hCd)) : "Liberado (2 TP)");
+      if (hCd > 0 && hangar && typeof hangar.next_available_at === "number") {
+        b3.setAttribute("data-cd-until", String(hangar.next_available_at));
+        b3.setAttribute("data-cd-prefix", "Cooldown: ");
+      }
       c3.appendChild(b3);
+      if (hCd > 0 && hangar && typeof hangar.next_available_at === "number") {
+        c3.appendChild(el("div", "c120-card-sub", "Libera às " + fmtClock(hangar.next_available_at)));
+      }
       kpiGrid.appendChild(c3);
 
       const c4 = el("div", "c120-card");
@@ -3012,8 +3047,14 @@
         if (sk.default_cooldown_hours > 0) {
           meta.appendChild(el("span", "c120-badge c120-warning", "Cooldown " + sk.default_cooldown_hours + "h"));
         }
-        if (sk.cooldown_remaining_seconds > 0) {
-          meta.appendChild(el("span", "c120-badge c120-warning", "Aguardando " + fmtCd(sk.cooldown_remaining_seconds)));
+        const skCd = liveCdSec(sk);
+        if (skCd > 0) {
+          const cdBadge = el("span", "c120-badge c120-warning", "Aguardando " + fmtCd(skCd));
+          if (typeof sk.next_available_at === "number") {
+            cdBadge.setAttribute("data-cd-until", String(sk.next_available_at));
+            cdBadge.setAttribute("data-cd-prefix", "Aguardando ");
+          }
+          meta.appendChild(cdBadge);
         } else if (sk.maxed) {
           meta.appendChild(el("span", "c120-badge c120-ok", "NO MÁXIMO"));
         } else if (sk.locked) {
@@ -3206,6 +3247,18 @@
         btnRefresh.disabled = false;
       }
     });
+
+    setInterval(() => {
+      if (location.hash !== "#training") return;
+      const nowSec = Date.now() / 1000;
+      for (const node of root.querySelectorAll("[data-cd-until]")) {
+        const until = Number(node.getAttribute("data-cd-until"));
+        if (!Number.isFinite(until)) continue;
+        const rem = Math.max(0, Math.ceil(until - nowSec));
+        const prefix = node.getAttribute("data-cd-prefix") || "";
+        node.textContent = rem > 0 ? (prefix + fmtCd(rem)) : "Liberado (aguardando próximo ciclo)";
+      }
+    }, 1000);
 
     function onHash() {
       if (location.hash === "#training") loadTraining();

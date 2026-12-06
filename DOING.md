@@ -11,7 +11,10 @@
   - Endpoints autenticados em `src/web.py`: `GET /api/staff/training`, `POST /api/staff/training` e `POST /api/staff/training/refresh` (protegidos por `X-AM4: 1` e token na LAN).
 - **Nova aba `07/ Treinamento` (`assets/web/index.html` `?v=20261206a`, `assets/web/js/cockpit120.js`, `assets/web/css/cockpit120.css`):**
   - 4 KPIs (Pontos disponíveis, Automação, Próximo alvo/status, Última leitura), preset em 1 clique **«Focar só em Hangar PAX (24h)»**, filtro pelas 5 categorias, reordenação de prioridade (`↑`/`↓`), nível alvo e intervalo por habilidade, botão de leitura ao vivo e tabela de histórico, integrado à Paleta `Ctrl+K` e à barra inferior mobile (6 abas, `0px` de overflow).
-- **Validação:** `tests/test_staff_training.py` (7 novos testes unitários e de API) + suíte UI/layout (`58/58` pytest aprovados), `node --check`, `ruff check`, `compileall`, e teste E2E ao vivo em Chrome headless (`1440px`, `390px` e `360px`, `0px` de overflow, `0` erros de console JS e persistência validada do preset Hangar PAX 24h). Enviado na branch de trabalho `codex/autonomia-a0-a1-20261122` (sem merge em `main` nem deploy no Raspberry Pi sem autorização).
+- **Correção ao vivo do `#trainingCountdown` e cronômetro regressivo (`src/staff_training.py`, `assets/web/js/cockpit120.js`, `?v=20261206b`):**
+  - Corrigida a busca de `#trainingCountdown` em `READ_TRAINING_JS` (no DOM real do AM4, `#trainingCountdown` é irmão de `.train-box` dentro do container pai, e não filho direto de `.train-box`), garantindo leitura fiel de `cooldown_text`, `cooldown_seconds` e `next_available_at`.
+  - Adicionado contador regressivo ao vivo (1 s) e horário exato de liberação (`Libera às HH:MM`) nos cards de **Automação**, **Hangar PAX (24h)** e na linha da habilidade em `07/ Treinamento`.
+- **Validação:** `tests/test_staff_training.py` + suíte UI/layout (`58/58` pytest aprovados), `node --check`, `ruff check`, `compileall`, e teste E2E ao vivo em Chrome headless (`1440px`, `390px` e `360px`, `0px` de overflow, `0` erros de console JS e persistência validada do preset Hangar PAX 24h).
 
 ## 2026-12-04 — Reformulação completa do layout mobile (`≤ 800px`) e correção de overflow em Compra de Aeronaves
 

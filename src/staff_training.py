@@ -149,13 +149,16 @@ for (const lvlEl of staffMain.querySelectorAll('[id^="skill_level_"]')) {
   if (!m) continue;
   const sid = m[1];
   const box = lvlEl.closest('.train-box') || lvlEl.closest('.train-container') || lvlEl.parentElement;
-  const dBox = lvlEl.closest('.dBox') || box;
+  const dBox = lvlEl.closest('.dBox') || (box && box.parentElement) || box;
   const btn = staffMain.querySelector('button.train-btn[data-type="' + sid + '"]');
   const locked = !!(
     (dBox && dBox.classList.contains('lock'))
     || (box && box.classList.contains('train-lock'))
   );
-  const hasCountdown = !!(box && box.querySelector('#trainingCountdown'));
+  const localCdEl = (dBox && dBox.querySelector('#trainingCountdown .countdown_amount, #trainingCountdown'))
+    || (box && box.parentElement && box.parentElement.querySelector('#trainingCountdown .countdown_amount, #trainingCountdown'));
+  const localCdText = localCdEl ? (localCdEl.textContent || '').trim() : '';
+  const effectiveCdText = localCdText || (sid === '24' && !btn ? countdownText : '');
   skills[sid] = {
     level_text: (lvlEl.textContent || '').trim(),
     title: (box && box.getAttribute('data-title')) || '',
@@ -164,7 +167,7 @@ for (const lvlEl of staffMain.querySelectorAll('[id^="skill_level_"]')) {
     button_disabled: btn ? (!!btn.disabled || btn.classList.contains('disabled')) : true,
     button_text: btn ? (btn.textContent || '').trim() : '',
     locked,
-    cooldown_text: hasCountdown ? countdownText : '',
+    cooldown_text: effectiveCdText,
   };
 }
 if (!Object.keys(skills).length) return null;
