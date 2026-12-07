@@ -1,5 +1,12 @@
 # DOING — Registro de Alterações
 
+## 2026-12-06 — Conciliação segura de pedidos `UNKNOWN` sem débito isolado 120s (`game_active_fleet_registration`)
+
+- **Causa raiz corrigida em `src/investment_journal.py` e `src/assisted_aircraft_order.py`:**
+  - Quando uma compra real (ex.: `PP-293`, `ID 26395412`, rota `EZE ↔ ULN`) era enviada ao jogo e outra movimentação de saldo (voo/CO₂/combustível) ocorria nos primeiros 120 s, `observed_checkout_debit_at` ficava `None` e o pedido permanecia em `UNKNOWN`. Mesmo após a aeronave ser entregue e entrar em operação ativa com a matrícula exata `PP-293`, `reconcile_submitted_aircraft()` deixava de tentar após 15 min e `_read_delivery()` exigia `observed_checkout_debit_at`, travando todas as compras autônomas G4 seguintes com `intencao_anterior_pendente`.
+  - Adicionado suporte auditado a `game_active_fleet_registration` (e `allow_late_unique_registration=True` em `observe_checkout_aircraft()`): quando o pedido `UNKNOWN` possui `baseline["registration"]` e o roster vivo da mesma companhia/perfil apresenta exatamente 1 novo `aircraft_id` (ausente de `baseline["fleet_ids"]`) com essa matrícula globalmente única e já entregue em `Parked` (no hub/cabine exatos) ou voando em rota ativa no `RouteRegistry`, o pedido concilia para `CONFIRMED` (mantendo a unicidade de comprovante contra reutilização e mantendo bloqueados pedidos cuja aeronave não existe na frota).
+- **Validação:** novo teste de regressão `test_reconcile_unknown_without_isolated_debit_via_active_fleet_registration` em `tests/test_autonomous_aircraft_order.py`, `39/39` testes pytest de G4/diário/política aprovados, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`.
+
 ## 2026-12-06 — Distribuição Automática de Pontos de Treinamento (Company > Staff > Training) com controle de cooldown 24h e nova aba `07/ Treinamento`
 
 - **Mapeamento ao vivo do DOM real de `Company > Staff > Training` (`staff.php?nav=1` → `#btnTrain` / `staff_train.php`):**

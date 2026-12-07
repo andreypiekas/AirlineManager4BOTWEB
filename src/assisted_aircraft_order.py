@@ -74,8 +74,9 @@ class AssistedAircraftOrder:
     def _read_delivery(self, intent, baseline):
         """Combine persisted checkout observations with the delivered aircraft's own details."""
         identity = intent.get("observed_aircraft_id")
-        if not identity or "observed_checkout_debit_at" not in intent or not baseline.get("registration"):
+        if not identity or not baseline.get("registration"):
             return None
+        has_debit = "observed_checkout_debit_at" in intent
         bot = self.bot
         parked_specs_match = None
         parked_seats = None
@@ -103,7 +104,8 @@ class AssistedAircraftOrder:
             # Model and engine come from the bound checkout. The roster, airport,
             # seat layout and ledger are independent post-submit observations.
             return {**{k: intent[k] for k in ("profile_id", "model_id", "engine_id", "origin_id", "destination_id")},
-                    "source": "game_parked_delivery_and_debit", "verified": True, "observed_at": time.time(),
+                    "source": "game_parked_delivery_and_debit" if has_debit else "game_active_fleet_registration",
+                    "verified": True, "observed_at": time.time(),
                     "company_id": fleet["company_id"], "aircraft_id": identity,
                     "registration": baseline["registration"],
                     "hub_id": parked_specs_match["id"], "delivery_hub_id": baseline["delivery_hub_id"],
@@ -115,7 +117,8 @@ class AssistedAircraftOrder:
                 and identity not in pending_ids
                 and _is_active_routed_aircraft(identity, baseline["registration"], baseline["submitted_at"])):
             return {**{k: intent[k] for k in ("profile_id", "model_id", "engine_id", "origin_id", "destination_id")},
-                    "source": "game_active_fleet_and_debit", "verified": True, "observed_at": time.time(),
+                    "source": "game_active_fleet_and_debit" if has_debit else "game_active_fleet_registration",
+                    "verified": True, "observed_at": time.time(),
                     "company_id": fleet["company_id"], "aircraft_id": identity,
                     "registration": baseline["registration"],
                     "hub_id": intent["hub_id"], "delivery_hub_id": baseline["delivery_hub_id"],
@@ -321,12 +324,13 @@ class AssistedAircraftOrder:
                 except Exception:
                     # An unavailable ledger cannot prevent reading an independent receipt.
                     pass
-            if (baseline.get("registration") and aircraft_id is None
-                    and (debit is True or 0 <= time.time() - baseline["submitted_at"] <= MAX_WINDOW)):
+            if baseline.get("registration") and aircraft_id is None:
                 try:
                     roster = read_pilot_pending(self.bot, baseline=True)
                     if roster:
-                        aircraft_id = self.journal.observe_checkout_aircraft(key, roster)
+                        aircraft_id = self.journal.observe_checkout_aircraft(
+                            key, roster, allow_late_unique_registration=True,
+                        )
                 except Exception:
                     # A failed fleet read must still leave the single submission reserved.
                     pass
@@ -438,9 +442,7 @@ def reconcile_submitted_aircraft(bot) -> None:
     """Recover a real submission on the worker without issuing another order."""
     pending = InvestmentJournal.read_existing()["intents"]
     candidates = [intent for intent in pending if intent["kind"] == "aircraft"
-                  and intent["state"] in ("SUBMITTED", "UNKNOWN")
-                  and (intent["state"] == "SUBMITTED" or 0 <= time.time() - intent["updated_at"] <= MAX_WINDOW
-                       or "observed_checkout_debit_at" in intent)]
+                  and intent["state"] in ("SUBMITTED", "UNKNOWN")]
     if not candidates:
         return
     journal = InvestmentJournal()
@@ -456,7 +458,7 @@ def reconcile_submitted_aircraft(bot) -> None:
             baseline = journal.submission_baseline(intent["intent_key"]) or {}
             history = journal.history(intent["intent_key"])
             last_ev = (history[-1].get("evidence") or {}) if history else {}
-            if last_ev.get("source") == "game_active_fleet_and_debit":
+            if last_ev.get("source") in ("game_active_fleet_and_debit", "game_active_fleet_registration"):
                 try:
                     PostDeliveryRoutingStore().mark_state(intent["intent_key"], "routed")
                 except Exception:  # noqa: BLE001 - auxiliary routing state must not block confirmation

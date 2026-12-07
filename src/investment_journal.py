@@ -362,6 +362,7 @@ class InvestmentJournal:
                         "game_parked_delivery_and_debit",
                         "game_active_fleet_and_debit",
                     )
+                    fleet_reg_receipt = confirmation.get("source") == "game_active_fleet_registration"
                     if parked_receipt and (
                         not baseline or not baseline.get("registration") or not baseline.get("ledger_rows")
                         or row["observed_checkout_debit_at"] is None
@@ -370,6 +371,11 @@ class InvestmentJournal:
                         or row["observed_checkout_debit_at"] - baseline["submitted_at"] > 120
                     ):
                         raise ValueError("Entrega sem débito e matrícula vinculados ao mesmo envio.")
+                    if fleet_reg_receipt and (
+                        not baseline or not baseline.get("registration")
+                        or row["observed_aircraft_id"] != confirmation.get("aircraft_id")
+                    ):
+                        raise ValueError("Entrega sem matrícula e aeronave vinculadas ao mesmo envio.")
                     if baseline and (
                         confirmation.get("company_id") != baseline["company_id"]
                         or confirmation.get("delivery_hub_id") != baseline["delivery_hub_id"]
@@ -379,7 +385,8 @@ class InvestmentJournal:
                         or (row["observed_aircraft_id"] is not None
                             and row["observed_aircraft_id"] != confirmation["aircraft_id"])
                         or ("registration" in baseline and baseline["registration"] != confirmation.get("registration"))
-                        or (not parked_receipt and not _choice_id(confirmation.get("debit_transaction_id")))
+                        or (not parked_receipt and not fleet_reg_receipt
+                            and not _choice_id(confirmation.get("debit_transaction_id")))
                     ):
                         raise ValueError("Comprovante do avião e débito divergente do envio assistido.")
                     # BEGIN IMMEDIATE serializes confirmations. Check durable
@@ -458,6 +465,7 @@ class InvestmentJournal:
         if not self.simulation and evidence.get("source") in (
             "game_parked_delivery_and_debit",
             "game_active_fleet_and_debit",
+            "game_active_fleet_registration",
         ):
             return "configuration_yjf" in plan and "checkout_cost" in plan and _game_id(evidence.get("aircraft_id"))
         return evidence.get("source") == source and _game_id(evidence.get("purchase_id"))
@@ -776,7 +784,9 @@ class InvestmentJournal:
                          (ledger["observed_at"], self.profile_id, intent_key))
             return True
 
-    def observe_checkout_aircraft(self, intent_key: str, roster: Mapping) -> str | None:
+    def observe_checkout_aircraft(
+        self, intent_key: str, roster: Mapping, *, allow_late_unique_registration: bool = False,
+    ) -> str | None:
         """Correlate one new native fleet ID with the tail read before submission."""
         with self._connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -798,7 +808,7 @@ class InvestmentJournal:
             now = time.time()
             late_window = now - baseline["submitted_at"] > 120
             if (started is None or finished is None or not baseline["submitted_at"] <= started <= finished <= now
-                    or (late_window and not debit_verified)):
+                    or (late_window and not debit_verified and not allow_late_unique_registration)):
                 return None
             registrations = roster.get("registrations_by_id")
             if (not isinstance(registrations, dict) or not all(registrations.values())
@@ -807,7 +817,7 @@ class InvestmentJournal:
             previous = set(baseline["fleet_ids"])
             added = registrations.keys() - previous
             tail = baseline["registration"]
-            if late_window and debit_verified:
+            if late_window and (debit_verified or allow_late_unique_registration):
                 matches = [aid for aid in added if registrations[aid] == tail]
                 if len(matches) != 1:
                     return None

@@ -1,5 +1,10 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-06 — Conciliação de pedidos `UNKNOWN` sem débito isolado 120s via matrícula única na frota (`game_active_fleet_registration`)
+
+- Corrigido o travamento `intencao_anterior_pendente` no Gate G4 (`src/investment_journal.py`, `src/assisted_aircraft_order.py`) quando um pedido real (ex.: `PP-293` / `26395412`) era entregue e passava a voar normalmente, mas sem `observed_checkout_debit_at` capturado na janela inicial de 120 s (devido a movimentação simultânea de saldo): `reconcile_submitted_aircraft()` agora continua tentando conciliar pedidos `UNKNOWN` e confirma via `game_active_fleet_registration` quando a matrícula única pré-envio e o novo `aircraft_id` (ausente do baseline) são comprovados ao vivo na frota da mesma companhia e em operação ativa (`RouteRegistry`) ou `Parked` no hub/cabine exatos.
+- Validado com novo teste de regressão em `tests/test_autonomous_aircraft_order.py`, `39/39` pytest de G4/diário/política, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122`, aguardando autorização para `main` e deploy no Raspberry Pi.
+
 ## 2026-12-06 — Distribuição Automática de Pontos de Treinamento (`Company > Staff > Training`) + nova aba `07/ Treinamento`
 
 - Mapeado ao vivo (somente leitura) todo o DOM real de `Company > Staff > Training` (`staff.php?nav=1` → `#btnTrain`), catalogando as **25 habilidades** nas **5 categorias** (`management`, `operation`, `events`, `service` com Hangar PAX `#24` de 2 TP e cooldown 24h via `#trainingCountdown`, e `cargo`).

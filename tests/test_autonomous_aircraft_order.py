@@ -625,3 +625,99 @@ def test_create_routes_uses_research_details_for_post_delivery_and_isolates_erro
     assert (cand.y, cand.j, cand.f) == (780, 410, 290)
     assert cand.runway == 12015
     assert store.awaiting() == []
+
+
+def test_reconcile_unknown_without_isolated_debit_via_active_fleet_registration(isolated_g4, monkeypatch):
+    """An UNKNOWN order whose 120s debit was missed still confirms once the exact registration is flying."""
+    import assisted_aircraft_order as aao
+
+    cfg = AppConfig()
+    cfg.set("investment", "planning_enabled", "on")
+    cfg.set("investment", "mode", "autonomous")
+    cfg.set("investment", "auto_buy_aircraft", "on")
+    cfg.set("investment", "max_single_investment", "230000000")
+    cfg.set("investment", "max_daily_spend", "2300000000")
+    cfg.set("investment", "max_cycle_spend", "230000000")
+    cfg.set("investment", "max_acquisitions_per_day", "20")
+    cfg.save()
+
+    journal = InvestmentJournal(profile_id=isolated_g4.label)
+    plan = {
+        "plan_id": "plan-pp293",
+        "kind": "aircraft",
+        "snapshot_id": "sha256:" + "1" * 64,
+        "hub_id": "3934",
+        "model_id": "2",
+        "engine_id": "7",
+        "origin_id": "3934",
+        "destination_id": "2555",
+        "configuration_yjf": {"y": 121, "j": 148, "f": 61},
+        "checkout_cost": 216_979_503,
+        "estimated_cost": 216_979_503,
+        "capital_costs": {
+            "aircraft_cost": 216_979_503, "engine_delta_cost": 0, "hub_cost": 0,
+            "route_fee": 0, "hangar_cost": 0, "other_fees": 0, "total_investment": 216_979_503,
+        },
+    }
+    reg_intent, _ = journal.register(plan)
+    key = reg_intent["intent_key"]
+
+    owner = "a" * 32
+    assert journal.acquire_executor(owner)
+    assert journal.approve_in_cycle(key, owner, 230_000_000) is None
+    assert journal.transition(key, "APPROVED", "PRECHECKED")
+    now = time.time()
+    assert journal.claim_submission(
+        key, owner,
+        baseline={
+            "company_id": "123456",
+            "delivery_hub_id": "24154254",
+            "fleet_ids": ["100", "101"],
+            "observed_at": now - 5.0,
+            "registration": "PP-293",
+            "cash": 400_000_000,
+            "ledger_rows": ["0" * 64],
+            "ledger_observed_at": now - 2.0,
+        },
+    )
+    assert journal.transition(key, "SUBMITTED", "UNKNOWN")
+    assert journal.release_executor(owner)
+    # Age the submission by 1 hour (past 120s debit window and 15 min MAX_WINDOW)
+    with sqlite3.connect(journal.path) as conn, conn:
+        conn.execute("UPDATE intents SET updated_at = updated_at - 3600 WHERE intent_key=?", (key,))
+        conn.execute("UPDATE events SET observed_at = observed_at - 3600 WHERE intent_key=?", (key,))
+
+    # Confirm no isolated debit was recorded
+    assert "observed_checkout_debit_at" not in journal.get(key)
+
+    bot = SimpleNamespace(
+        config=cfg,
+        stopping=False,
+        dry_run=False,
+        _observation_only=False,
+        _observation_company_id="123456",
+        _require_observation_session=lambda: None,
+        _verify_observation_company=lambda: None,
+        open_popup=lambda *a, **kw: None,
+        close_popup=lambda **kw: None,
+        notify=lambda *a, **kw: True,
+    )
+    now = time.time()
+    monkeypatch.setattr(aao, "read_parked_ids", lambda _b: [])
+    monkeypatch.setattr(aao, "read_pilot_pending", lambda _b, baseline=True: {
+        "company_id": "123456",
+        "profile_id": isolated_g4.label,
+        "observed_at": now - 1.0,
+        "observed_until": now,
+        "fleet_ids": ["100", "101", "26395412"],
+        "registrations_by_id": {"100": "PP-100", "101": "PP-101", "26395412": "PP-293"},
+        "pending": {"rows": []},
+    })
+    monkeypatch.setattr(aao, "_is_active_routed_aircraft", lambda aid, reg, since: aid == "26395412" and reg == "PP-293")
+
+    aao.reconcile_submitted_aircraft(bot)
+
+    settled = journal.get(key)
+    assert settled["state"] == "CONFIRMED"
+    assert settled["observed_aircraft_id"] == "26395412"
+    assert journal.unresolved()["count"] == 0
