@@ -3,7 +3,7 @@
 ## 2026-12-06 — Conciliação de pedidos `UNKNOWN` sem débito isolado 120s via matrícula única na frota (`game_active_fleet_registration`)
 
 - Corrigido o travamento `intencao_anterior_pendente` no Gate G4 (`src/investment_journal.py`, `src/assisted_aircraft_order.py`) quando um pedido real (ex.: `PP-293` / `26395412`) era entregue e passava a voar normalmente, mas sem `observed_checkout_debit_at` capturado na janela inicial de 120 s (devido a movimentação simultânea de saldo): `reconcile_submitted_aircraft()` agora continua tentando conciliar pedidos `UNKNOWN` e confirma via `game_active_fleet_registration` quando a matrícula única pré-envio e o novo `aircraft_id` (ausente do baseline) são comprovados ao vivo na frota da mesma companhia e em operação ativa (`RouteRegistry`) ou `Parked` no hub/cabine exatos.
-- Validado com novo teste de regressão em `tests/test_autonomous_aircraft_order.py`, `39/39` pytest de G4/diário/política, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122`, aguardando autorização para `main` e deploy no Raspberry Pi.
+- Validado com novo teste de regressão em `tests/test_autonomous_aircraft_order.py`, `39/39` pytest de G4/diário/política, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-g4g-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 106/106 SHA-256, `HTTP 403` sem token na LAN, rollback `melhorias120-training2-arm64`).
 
 ## 2026-12-06 — Distribuição Automática de Pontos de Treinamento (`Company > Staff > Training`) + nova aba `07/ Treinamento`
 
