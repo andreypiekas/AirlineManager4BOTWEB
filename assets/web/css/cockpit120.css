@@ -1908,3 +1908,267 @@ html[data-theme="light"] .efb-cmd-backdrop {
     font-size: 15px !important;
   }
 }
+
+/* ============================================================================
+   UI/UX Overhaul (2026-12-26): Balanced Grids, Single-Focus Tabs & Ergonomics
+   ============================================================================ */
+/* Tabular figures on all operational numbers */
+.c120-card-value, .c120-badge, .c120-table td, .routes-summary strong, .metric-val, .pulse-val {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide redundant "Back to panel" on desktop where the persistent sidebar is always visible */
+@media (min-width: 801px) {
+  .settings-back {
+    display: none !important;
+  }
+}
+
+/* Tighten view headers & remove triple-header clutter in Settings */
+.view-head, .settings-head, .routes-head, .hubs-head {
+  padding-bottom: 14px;
+}
+#settingsView .section-head,
+#settingsView .card-head-compact {
+  display: none;
+}
+#settingsView .c120-search-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+#settingsView .c120-search-row input {
+  flex: 1 1 320px;
+  max-width: 520px;
+}
+
+/* Overview: eliminate orphan card in Pulso Operacional (5 cards in 1 crisp row on wide desktop) */
+@media (min-width: 1200px) {
+  #overview .insight-grid {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+}
+@media (min-width: 801px) and (max-width: 1199px) {
+  #overview .insight-grid {
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+  #overview .insight-grid > *:nth-child(-n+3) { grid-column: span 2; }
+  #overview .insight-grid > *:nth-child(n+4) { grid-column: span 3; }
+}
+
+/* Routes: eliminate orphan 7th KPI chip & keep toolbar on 1 crisp line */
+@media (min-width: 1080px) {
+  #routeSummary {
+    display: grid !important;
+    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  #routeSummary > * {
+    min-width: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 10px 12px;
+  }
+}
+#routesView .route-tools,
+#routesView .routes-controls {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+}
+#routeSearch {
+  flex: 1 1 280px !important;
+  min-width: 240px !important;
+  max-width: 440px;
+}
+#routeRefresh {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Hubs: eliminate orphan 5th KPI card & streamline nested double header */
+@media (min-width: 1120px) {
+  #hubsView .c120-grid {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)) !important;
+  }
+}
+#hubsView .hubs-section > .hubs-section-head,
+#hubsView #hubsScope {
+  margin-bottom: 10px;
+}
+.c120-menu-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-hi);
+  margin-bottom: 14px;
+}
+
+/* Check-card (used in Fleet Automation & Route Optimization) */
+.c120-check-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-hi);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.c120-check-card:hover {
+  border-color: var(--border-strong);
+}
+.c120-check-card:has(input:checked) {
+  border-color: var(--signal-border);
+  background: var(--signal-soft);
+}
+.c120-check-card > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.c120-check-card strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+.c120-check-card span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.c120-check-card input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--signal);
+  cursor: pointer;
+}
+
+/* Purchase: clean 4-tab workspace bar + balanced 3-col form grid + borderless subpanels */
+.c120-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-hi);
+}
+.c120-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: 600 12.5px/1.2 var(--font-sans);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.c120-subtab:hover {
+  color: var(--ink);
+  background: var(--panel);
+}
+.c120-subtab.is-active {
+  color: var(--signal);
+  background: var(--signal-soft);
+  border-color: var(--signal-border);
+}
+@media (min-width: 1080px) {
+  #purchaseView .c120-form-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.c120-subpanel {
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.c120-subpanel:first-of-type {
+  padding-top: 4px;
+  margin-top: 6px;
+  border-top: 0;
+}
+.c120-subpanel h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 6px;
+  letter-spacing: -0.01em;
+}
+.c120-input {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.3 var(--font-sans);
+}
+
+/* Training: 2-column skill grid on desktop + toolbar search */
+.c120-train-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.c120-train-toolbar .c120-input {
+  max-width: 240px;
+}
+@media (min-width: 1120px) {
+  .c120-train-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+/* Tactile polish & accessible focus */
+.c120-btn, .c120-subtab, .c120-pill {
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.c120-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.c120-btn:active:not(:disabled),
+.c120-subtab:active {
+  transform: scale(0.985);
+}
+.c120-btn:focus-visible,
+.c120-subtab:focus-visible,
+.c120-input:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .c120-btn, .c120-subtab, .c120-pill {
+    transition: none !important;
+    transform: none !important;
+  }
+}

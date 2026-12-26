@@ -314,3 +314,86 @@ def test_web_api_external_ranking_and_fleet_automation(tmp_path: Path, monkeypat
             assert saved["automation"]["plan"]["model_swap"]["sell_model"] == "MC-21-400"
     finally:
         dash.stop()
+
+
+def test_dispatch_profitability_blocks_unprofitable_and_approves_profitable(tmp_path: Path, monkeypatch):
+    import dispatch_profitability as dp
+    import selective_depart as sd
+
+    # 1. Zero remaining demand -> always unprofitable
+    ev_zero = dp.evaluate_flight_profitability(
+        seats_yjf=(400, 50, 20), remaining_yjf=(0, 0, 0), tickets_yjf=(3000, 6000, 9000),
+        distance_km=10000.0, fuel_lbs_per_km=21.5, fuel_price_per_1000=800.0, co2_price_per_1000=150.0,
+    )
+    assert ev_zero["profitable"] is False
+    assert ev_zero["reason"] == "demanda_esgotada"
+
+    # 2. Tiny remaining demand (5 Y pax * $3000 = $15,000) vs fuel cost (21.5 * 10000 / 1000 * 800 = $172,000) -> blocked
+    ev_loss = dp.evaluate_flight_profitability(
+        seats_yjf=(400, 50, 20), remaining_yjf=(5, 0, 0), tickets_yjf=(3000, 6000, 9000),
+        distance_km=10000.0, fuel_lbs_per_km=21.5, fuel_price_per_1000=800.0, co2_price_per_1000=150.0,
+    )
+    assert ev_loss["profitable"] is False
+    assert ev_loss["reason"] == "demanda_nao_cobre_custos"
+    assert ev_loss["expected_profit_usd"] < 0
+
+    # 3. Healthy remaining demand -> profitable
+    ev_ok = dp.evaluate_flight_profitability(
+        seats_yjf=(400, 50, 20), remaining_yjf=(500, 80, 40), tickets_yjf=(3000, 6000, 9000),
+        distance_km=10000.0, fuel_lbs_per_km=21.5, fuel_price_per_1000=800.0, co2_price_per_1000=150.0,
+    )
+    assert ev_ok["profitable"] is True
+    assert ev_ok["expected_profit_usd"] > 500_000
+
+    # 4. Higher min_profit_usd threshold rejects borderline flight
+    ev_thresh = dp.evaluate_flight_profitability(
+        seats_yjf=(400, 50, 20), remaining_yjf=(500, 80, 40), tickets_yjf=(3000, 6000, 9000),
+        distance_km=10000.0, fuel_lbs_per_km=21.5, fuel_price_per_1000=800.0, co2_price_per_1000=150.0,
+        min_profit_usd=5_000_000,
+    )
+    assert ev_thresh["profitable"] is False
+
+    # 5. End-to-end evaluate_ready_departures + selective_depart extra_blocked integration
+    monkeypatch.setattr(dp, "load_market", lambda: [{"name": "A380-800", "fuel": 21.5}])
+    fake_bot = SimpleNamespace(
+        config=SimpleNamespace(get_int=lambda sec, k, d=0: 0),
+        fuel_cost_basis=lambda: 800.0,
+        co2_cost_basis=lambda: 150.0,
+        load_factor=lambda: 0.85,
+        driver=SimpleNamespace(
+            execute_async_script=lambda script, ids: [
+                {"aircraft_id": "101", "ok": True, "seats": [400, 50, 20], "remaining": [0, 0, 0],
+                 "tickets": [3000, 6000, 9000], "distance_km": 10000},
+                {"aircraft_id": "102", "ok": True, "seats": [400, 50, 20], "remaining": [600, 100, 50],
+                 "tickets": [3000, 6000, 9000], "distance_km": 10000},
+            ]
+        ),
+    )
+    now = time.time()
+    fake_registry = SimpleNamespace(
+        snapshot=lambda allow_duplicates=True: {
+            "current_relations": [
+                {"aircraft_id": "101", "registration": "PP-DRY", "model": "A380-800", "route_key": "DXB-KMG",
+                 "origin": {"code": "DXB"}, "destination": {"code": "KMG"}, "source": "game", "game_verified_at": now},
+                {"aircraft_id": "102", "registration": "PP-PROFIT", "model": "A380-800", "route_key": "DXB-LAX",
+                 "origin": {"code": "DXB"}, "destination": {"code": "LAX"}, "source": "game", "game_verified_at": now},
+            ],
+            "relations": [],
+            "duplicate_routes": 0,
+        }
+    )
+    prof = dp.evaluate_ready_departures(fake_bot, fake_registry, landed_ids=["101", "102"], data_dir=tmp_path)
+    assert prof["checked_count"] == 2
+    assert prof["approved_count"] == 1
+    assert prof["blocked_count"] == 1
+    assert "101" in prof["blocked_ids"]
+    assert "102" not in prof["blocked_ids"]
+
+    # Verify selective_depart.plan_dispatch honors _extra_blocked
+    snap = {
+        "relations": fake_registry.snapshot()["current_relations"],
+        "_extra_blocked": prof["blocked_ids"],
+    }
+    decs = {d.aircraft_id: d for d in sd.plan_dispatch(["101", "102"], snap)}
+    assert decs["101"].approved is False and decs["101"].reason == "demanda_esgotada"
+    assert decs["102"].approved is True and decs["102"].reason == "aprovada"

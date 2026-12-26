@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-26 — Filtro de Demanda Pré-Despacho (`dispatch_profitability.py`) + Reformulação Visual das 6 Telas
+
+- **Filtro de demanda pré-despacho (`src/dispatch_profitability.py`, `src/bot.py`, `src/selective_depart.py`, `src/settings_schema.py`, `config/defaults.ini`, `src/help_texts.py`, `src/web.py`):** novas configurações opt-in `options.skip_unprofitable_departures = off` e `settings.min_dispatch_profit_usd = 0`. Antes do despacho, analisa em paralelo via `fleet_details.php` a demanda restante hoje, assentos e tarifas de cada aeronave pousada, comparando receita esperada vs. combustível + CO₂; retém automaticamente voos sem lucro (comutando para `selective_dispatch` com `extra_blocked`) e persiste a auditoria em `dispatch_profitability.json`.
+- **Reformulação Visual & Ergonômica (`assets/web/css/cockpit120.css`, `assets/web/js/cockpit120.js`, `?v=20261226b`):** eliminados todos os grids com cards órfãos (`5×1` no Pulso Operacional, `7×1` em Rotas, `5×1` no Cockpit 120%, `3×2` em Compra), criada barra de **4 sub-abas** em `06/ Compra de Aeronaves` (`2.791px → 1.055px`), modo foco único em `05/ Hubs` com `Novos Hubs` na aba #2, grid de 2 colunas + busca + filtro `Selecionadas` em `07/ Treinamento`, e cabeçalhos enxutos sem `← Voltar ao painel` redundante no desktop.
+- Validado com **75/75 pytest**, `node --check`, `ruff check`, `compileall` e auditoria visual + E2E em Chrome headless (desktop `1440px` + mobile `390px`, `0px` overflow, `0` erros JS). Enviado na branch `codex/autonomia-a0-a1-20261122`, aguardando autorização para `main` e deploy no Raspberry Pi.
+
 ## 2026-12-26 — Stopover G4, Reajuste Automático de Tarifas, Hangar PAX Automático, Troca de Modelo e Ranking de Novos Hubs
 
 - **Stopover no G4 (`src/two_stage_screening.py`, `src/autonomous_aircraft_order.py`, `src/fleet.py`):** triagem SQLite até `min(25.000 km, 2 × alcance)` quando `route_stopover=on`, validação ao vivo de escala via `find_stopover()` no Estágio 2, persistência de `stopover_id` em `PostDeliveryRoutingStore` e criação automática da rota com escala pós-entrega.

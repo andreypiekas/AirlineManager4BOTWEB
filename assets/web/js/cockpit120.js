@@ -1961,9 +1961,9 @@
       pill.type = "button";
       pill.dataset.hubSection = id;
       pill.addEventListener("click", () => {
-        const nextOpen = !sec.wrap.classList.contains("is-open");
-        setSectionOpen(sec, nextOpen);
-        if (nextOpen) sec.wrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        // Single-focus tab behavior: show the chosen section cleanly without stacking 7 accordions
+        sections.forEach(s => setSectionOpen(s, s === sec));
+        sec.wrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
       pills.set(id, pill);
       menuBar.appendChild(pill);
@@ -1976,6 +1976,12 @@
       "cockpit120", "radar", "Cockpit 120%",
       "Cockpit 120% · Prontidão G0→G3, Triagem Top Rotas & Lucro",
       "Dados reais e triagem rápida", true, [cockpitHost]
+    );
+    const secExpansion = registerSection(
+      "expansion", "globe", "Novos Hubs",
+      "Novos Hubs & Expansão Externa",
+      "Ranking nativo + candidatos externos", false,
+      [expansionCard]
     );
     const secBases = registerSection(
       "bases", "building", "Bases",
@@ -2001,12 +2007,6 @@
       "Prévia auditada e fila de pesquisa", false,
       [recommendationsCard]
     );
-    const secExpansion = registerSection(
-      "expansion", "globe", "Novos Hubs",
-      "Novos Hubs & Expansão Externa",
-      "Candidatos externos e custos", false,
-      [expansionCard]
-    );
     const secDiag = registerSection(
       "diagnostics", "wrench", "Diagnósticos",
       "Base a Confirmar & Diagnósticos do Jogo",
@@ -2018,7 +2018,7 @@
     window.__am4OpenHubSection = function (sectionId) {
       const target = sections.find(s => s.id === sectionId);
       if (target) {
-        setSectionOpen(target, true);
+        sections.forEach(s => setSectionOpen(s, s === target));
         setTimeout(() => target.wrap.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
       }
     };
@@ -2034,7 +2034,7 @@
     menuBar.appendChild(btnCloseAll);
 
     let cursor = menuBar;
-    for (const sec of [secCockpit, secBases, secDemand, secPolicy, secPlanner, secExpansion, secDiag]) {
+    for (const sec of [secCockpit, secExpansion, secBases, secDemand, secPolicy, secPlanner, secDiag]) {
       cursor.insertAdjacentElement("afterend", sec.wrap);
       cursor = sec.wrap;
     }
@@ -2821,8 +2821,15 @@
     skillsHead.appendChild(skillsLeft);
     skillsCard.appendChild(skillsHead);
 
+    const toolbar = el("div", "c120-train-toolbar");
     const catBar = el("div", "c120-subtabs");
-    skillsCard.appendChild(catBar);
+    const trainSearch = document.createElement("input");
+    trainSearch.type = "search";
+    trainSearch.className = "c120-input";
+    trainSearch.placeholder = "Filtrar habilidade…";
+    trainSearch.setAttribute("aria-label", "Filtrar habilidade de treinamento");
+    toolbar.append(catBar, trainSearch);
+    skillsCard.appendChild(toolbar);
 
     const skillList = el("div", "c120-train-list");
     skillsCard.appendChild(skillList);
@@ -2978,7 +2985,11 @@
     function renderCategoryBar() {
       catBar.replaceChildren();
       const skills = (reportData && reportData.skills) || [];
-      const cats = [{ id: "all", label: "Todas (" + skills.length + ")" }].concat(
+      const selCount = (draftPlan && Array.isArray(draftPlan.targets)) ? draftPlan.targets.length : 0;
+      const cats = [
+        { id: "all", label: "Todas (" + skills.length + ")" },
+        { id: "selected", label: "Selecionadas (" + selCount + ")" },
+      ].concat(
         ((reportData && reportData.categories) || []).map((c) => ({
           id: c.id,
           label: c.label.split("(")[0].trim() + " (" + skills.filter((s) => s.category === c.id).length + ")",
@@ -2996,12 +3007,22 @@
       }
     }
 
+    trainSearch.addEventListener("input", () => renderSkills());
+
     function renderSkills() {
       skillList.replaceChildren();
       const allSkills = (reportData && reportData.skills) || [];
-      const filtered = activeCategory === "all"
-        ? allSkills
-        : allSkills.filter((s) => s.category === activeCategory);
+      const q = (trainSearch.value || "").trim().toLowerCase();
+      const filtered = allSkills.filter((s) => {
+        if (activeCategory === "selected" && !getTarget(s.skill_id)) return false;
+        if (activeCategory !== "all" && activeCategory !== "selected" && s.category !== activeCategory) return false;
+        if (q) {
+          return String(s.title || "").toLowerCase().includes(q)
+            || String(s.description || "").toLowerCase().includes(q)
+            || String(s.category_label || "").toLowerCase().includes(q);
+        }
+        return true;
+      });
 
       // Sort selected items first when viewing "Todas" so user sees their priority queue clearly
       const ordered = filtered.slice().sort((a, b) => {
@@ -3458,21 +3479,35 @@
       "Reajustar tarifas de rotas existentes",
       "Revisa até 3 aeronaves/ciclo (1x/24h por avião) e corrige tarifas defasadas em >= 2%"
     );
-    togglesGrid.append(ckStopover.lbl, ckOptPricing.lbl, ckAutoReprice.lbl);
+    const ckSkipUnprof = makeCheckRow(
+      "faSkipUnprofitable",
+      "Analisar demanda antes de despachar",
+      "Só decola rotas cuja demanda restante hoje cubra combustível + CO₂ (acima do lucro mínimo)"
+    );
+    function makeField(labelText, type, attrs) {
+      const wrap = el("label", "c120-field");
+      wrap.appendChild(el("span", "", labelText));
+      const inp = document.createElement(type === "select" ? "select" : "input");
+      if (type !== "select") inp.type = type;
+      for (const [k, v] of Object.entries(attrs || {})) inp.setAttribute(k, String(v));
+      wrap.appendChild(inp);
+      return { wrap, inp };
+    }
+    const fMinDispatchProfit = makeField("Lucro mínimo por voo para despachar (US$)", "number", { id: "faMinDispatchProfit", min: 0, step: 10000 });
+    togglesGrid.append(ckStopover.lbl, ckOptPricing.lbl, ckAutoReprice.lbl, ckSkipUnprof.lbl, fMinDispatchProfit.wrap);
     sec.appendChild(togglesGrid);
 
-    const btnSaveRouteOpts = elIcon("button", "c120-btn c120-btn-sm", "save", "Salvar opções de rota e tarifas", true);
+    const btnSaveRouteOpts = elIcon("button", "c120-btn c120-btn-sm", "save", "Salvar opções de rota, tarifas e despacho", true);
     btnSaveRouteOpts.type = "button";
     btnSaveRouteOpts.setAttribute("data-fa-action", "save-route-opts");
     const routeOptsMsg = el("span", "c120-status-msg", "");
     const routeActRow = el("div", "c120-actions");
-    routeActRow.style.marginBottom = "18px";
+    routeActRow.style.marginBottom = "8px";
     routeActRow.append(btnSaveRouteOpts, routeOptsMsg);
     sec.appendChild(routeActRow);
 
     // --- 4B: Auto-Buy PAX Hangar ---
-    const hBox = el("div", "c120-pcard");
-    hBox.style.marginBottom = "14px";
+    const hBox = el("div", "c120-subpanel");
     hBox.appendChild(el("h3", "", "4B · Compra Automática de Hangar PAX (US$)"));
     const hQuoteLine = el("p", "c120-card-sub", "Preço observado no jogo: carregando…");
     hBox.appendChild(hQuoteLine);
@@ -3483,15 +3518,6 @@
     const ckHbTg = makeCheckRow("faHbTg", "Avisar no Telegram ao comprar hangar", "Notifica vagas adicionadas e valor pago");
     hGrid.append(ckHbEn.lbl, ckHbFull.lbl, ckHbTg.lbl);
 
-    function makeField(labelText, type, attrs) {
-      const wrap = el("label", "c120-field");
-      wrap.appendChild(el("span", "", labelText));
-      const inp = document.createElement(type === "select" ? "select" : "input");
-      if (type !== "select") inp.type = type;
-      for (const [k, v] of Object.entries(attrs || {})) inp.setAttribute(k, String(v));
-      wrap.appendChild(inp);
-      return { wrap, inp };
-    }
     const fHbAmount = makeField("Pacote de vagas", "select", {});
     for (const [val, txt] of [["1", "+1 vaga PAX"], ["10", "+10 vagas PAX"]]) {
       const o = document.createElement("option");
@@ -3507,8 +3533,7 @@
     sec.appendChild(hBox);
 
     // --- 4C: Model Swap (Sell X -> Buy Y) ---
-    const sBox = el("div", "c120-pcard");
-    sBox.style.marginBottom = "14px";
+    const sBox = el("div", "c120-subpanel");
     sBox.appendChild(el("h3", "", "4C · Troca de Modelo (Vender Modelo X → Comprar Modelo Y)"));
     const sHintLine = el("p", "c120-card-sub", "Vende a aeronave pousada de menor margem do modelo escolhido (quando houver saldo suficiente em caixa) para abrir vaga e comprar o modelo substituto via G4 no mesmo ciclo.");
     sBox.appendChild(sHintLine);
@@ -3542,6 +3567,46 @@
 
     host.appendChild(sec);
 
+    // --- Organize #purchaseView's 4 heavy sections into a clean, single-focus workspace tab bar ---
+    const pcards = Array.from(host.children).filter((elNode) => elNode.classList && elNode.classList.contains("c120-pcard"));
+    if (pcards.length >= 4 && !document.getElementById("purchaseSubtabs")) {
+      const tabDefs = [
+        { id: "policy", icon: "sliders", label: "Política & G4", card: pcards[0] },
+        { id: "automation", icon: "wrench", label: "Hangar, Troca & Rotas", card: sec },
+        { id: "assisted", icon: "plane", label: "Compra Assistida G3", card: pcards[1] },
+        { id: "orders", icon: "clock", label: "Pedidos & Histórico", card: pcards[2] },
+      ];
+      const subBar = el("div", "c120-subtabs");
+      subBar.id = "purchaseSubtabs";
+      subBar.setAttribute("role", "tablist");
+      const tabBtns = [];
+      let activeTab = "policy";
+      function activatePurchaseTab(id) {
+        activeTab = id;
+        for (const item of tabDefs) {
+          if (item.card) item.card.hidden = item.id !== id;
+        }
+        for (const [tid, btn] of tabBtns) {
+          const isAct = tid === id;
+          btn.classList.toggle("is-active", isAct);
+          btn.setAttribute("aria-selected", String(isAct));
+        }
+      }
+      for (const item of tabDefs) {
+        const b = elIcon("button", "c120-subtab", item.icon, item.label, true);
+        b.type = "button";
+        b.setAttribute("role", "tab");
+        b.dataset.purchaseTab = item.id;
+        b.addEventListener("click", () => activatePurchaseTab(item.id));
+        tabBtns.push([item.id, b]);
+        subBar.appendChild(b);
+      }
+      const kpiStrip = host.querySelector(".c120-grid");
+      if (kpiStrip) kpiStrip.insertAdjacentElement("afterend", subBar);
+      else host.prepend(subBar);
+      activatePurchaseTab(activeTab);
+    }
+
     let autoData = null;
 
     function hydrate(data) {
@@ -3550,10 +3615,17 @@
       ckStopover.inp.checked = !!ro.route_stopover;
       ckOptPricing.inp.checked = !!ro.optimal_ticket_pricing;
       ckAutoReprice.inp.checked = !!ro.auto_reprice_routes;
+      ckSkipUnprof.inp.checked = !!ro.skip_unprofitable_departures;
+      fMinDispatchProfit.inp.value = String(ro.min_dispatch_profit_usd != null ? ro.min_dispatch_profit_usd : 0);
 
       subA.replaceChildren();
       const repCount = (data.reprice_state && data.reprice_state.adjusted_count) || 0;
+      const prof = data.dispatch_profitability || {};
       subA.appendChild(el("span", "c120-badge", "Reajustes de tarifa aplicados: " + repCount));
+      if (prof.checked_count != null) {
+        subA.appendChild(el("span", "c120-badge " + (prof.blocked_count > 0 ? "c120-warning" : "c120-ok"),
+          "Último despacho: " + (prof.approved_count || 0) + " lucrativas · " + (prof.blocked_count || 0) + " retidas"));
+      }
       subA.appendChild(el("span", "c120-badge", "Hangares comprados (24h): " + (data.hangar_buys_24h || 0)));
       subA.appendChild(el("span", "c120-badge", "Trocas de modelo (24h): " + (data.model_swaps_24h || 0)));
 
@@ -3642,10 +3714,14 @@
             route_stopover: !!ckStopover.inp.checked,
             optimal_ticket_pricing: !!ckOptPricing.inp.checked,
             auto_reprice_routes: !!ckAutoReprice.inp.checked,
+            skip_unprofitable_departures: !!ckSkipUnprof.inp.checked,
+          },
+          settings: {
+            min_dispatch_profit_usd: Math.max(0, parseInt(fMinDispatchProfit.inp.value, 10) || 0),
           },
         });
         routeOptsMsg.className = "c120-status-msg ok";
-        routeOptsMsg.textContent = "Opções de stopover e tarifas salvas!";
+        routeOptsMsg.textContent = "Opções de rota, tarifas e filtro de demanda salvas!";
       } catch (err) {
         routeOptsMsg.className = "c120-status-msg err";
         routeOptsMsg.textContent = "Erro ao salvar: " + err.message;

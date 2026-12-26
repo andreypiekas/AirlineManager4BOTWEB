@@ -40,7 +40,10 @@ MARKETING_FIELDS = [
     ("marketing_campaign", "Campanha de reputação (1-4)"),
     ("marketing_hours", "Duração da campanha (h)"),
 ]
-OPTIONS_FIELDS = MARKETING_FIELDS + [("cash_sync_seconds", "Sincronizar saldo a cada (segundos)")]
+OPTIONS_FIELDS = MARKETING_FIELDS + [
+    ("cash_sync_seconds", "Sincronizar saldo a cada (segundos)"),
+    ("min_dispatch_profit_usd", "Lucro mínimo por voo para despachar ($)"),
+]
 TELEGRAM_FIELDS = [("summary_hour", "Horário do resumo diário (0-23)")]
 ALL_FIELDS = MARKET_FIELDS + FLEET_FIELDS + AIRCRAFT_FIELDS + OPTIONS_FIELDS + TELEGRAM_FIELDS
 
@@ -70,6 +73,7 @@ AIRCRAFT_SWITCHES = [
 ]
 OPTION_SWITCHES = [
     ("auto_depart", "Decolar aeronaves"),
+    ("skip_unprofitable_departures", "Analisar demanda antes de despachar (bloquear voos sem lucro)"),
     ("block_duplicate_departures", "Bloquear decolagens com rotas duplicadas"),
     ("selective_depart", "Despacho individual seguro quando houver rotas duplicadas"),
     ("experimental_id_batch_depart", "EXPERIMENTAL: decolagem por ID (API não verificada)"),

@@ -440,6 +440,7 @@ class WebDashboard:
         return res
 
     def fleet_automation(self) -> dict:
+        from dispatch_profitability import load_profitability_report
         from fleet_automation import build_fleet_automation_report
         from route_reprice import RouteRepriceStore
 
@@ -448,8 +449,11 @@ class WebDashboard:
             "route_stopover": self.cfg.get_bool("options", "route_stopover", True),
             "optimal_ticket_pricing": self.cfg.get_bool("options", "optimal_ticket_pricing", False),
             "auto_reprice_routes": self.cfg.get_bool("options", "auto_reprice_routes", False),
+            "skip_unprofitable_departures": self.cfg.get_bool("options", "skip_unprofitable_departures", False),
+            "min_dispatch_profit_usd": self.cfg.get_int("settings", "min_dispatch_profit_usd", 0),
         }
         rep["reprice_state"] = RouteRepriceStore().load()
+        rep["dispatch_profitability"] = load_profitability_report()
         return rep
 
     def update_fleet_automation(self, payload: dict) -> tuple[int, dict]:

@@ -1516,16 +1516,48 @@ class Bot:
                 duplicates,
             )
         self.open_popup("routes_main.php", "Routes", "nav_routes")
-        if must_hold:
-            if selective:
+        profit_blocked: dict[str, str] = {}
+        if self.config.get_bool("options", "skip_unprofitable_departures", False):
+            from dispatch_profitability import evaluate_ready_departures
+
+            prof = evaluate_ready_departures(self, registry)
+            profit_blocked = dict(prof.get("blocked_ids") or {})
+            if profit_blocked and prof.get("approved_count", 0) == 0:
                 log_flights.warning(
-                    "Decolagem geral desativada por %d rota(s) duplicada(s). "
-                    "Verificando controles individuais do jogo para liberar "
-                    "apenas as aeronaves aprovadas.",
-                    duplicates,
+                    "Decolagem retida: todas as %d aeronaves prontas estão com demanda "
+                    "insuficiente para cobrir os custos do voo.",
+                    len(profit_blocked),
                 )
+                registry.record_dispatch_summary({
+                    "status": "todas_rotas_sem_lucro",
+                    "mode": "bloqueado_demanda",
+                    "duplicates_known": duplicates,
+                    "blocked": len(profit_blocked),
+                    "simulation": self.dry_run,
+                    "blocked_aircraft": [
+                        {"id": r["aircraft_id"], "registration": r["registration"], "reason": r["reason"]}
+                        for r in (prof.get("blocked_aircraft") or [])[:40]
+                    ],
+                })
+                self.close_popup()
+                return
+        if must_hold or profit_blocked:
+            if selective or profit_blocked:
+                if profit_blocked:
+                    log_flights.info(
+                        "Análise de demanda pré-despacho reteve %d aeronave(s) sem lucro; "
+                        "despachando individualmente apenas as lucrativas.",
+                        len(profit_blocked),
+                    )
+                else:
+                    log_flights.warning(
+                        "Decolagem geral desativada por %d rota(s) duplicada(s). "
+                        "Verificando controles individuais do jogo para liberar "
+                        "apenas as aeronaves aprovadas.",
+                        duplicates,
+                    )
                 try:
-                    selective_dispatch(self, registry)
+                    selective_dispatch(self, registry, extra_blocked=profit_blocked or None)
                 finally:
                     self.close_popup()
             else:

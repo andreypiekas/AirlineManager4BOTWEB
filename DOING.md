@@ -1,5 +1,20 @@
 # DOING — Registro de Alterações
 
+## 2026-12-26 — Filtro de Demanda Pré-Despacho (lucratividade por voo) + Reformulação Visual & Ergonômica das 6 Telas
+
+- **Análise de demanda antes de despachar (`src/dispatch_profitability.py`, `src/bot.py`, `src/selective_depart.py`, `src/settings_schema.py`, `config/defaults.ini`, `src/help_texts.py`, `src/web.py`):**
+  - Novas configurações opt-in: `options.skip_unprofitable_departures = off` (**Analisar demanda antes de despachar**) e `settings.min_dispatch_profit_usd = 0` (**Lucro mínimo por voo para despachar**, onde `0` exige cobertura integral dos custos de combustível + CO₂).
+  - Antes de despachar aeronaves pousadas, consulta em paralelo (`FETCH_READY_DETAILS_BATCH_JS`, blocos de 6 via `fleet_details.php?id=<id>`) a demanda restante hoje (`#list-demand`), assentos (`#seat-layout`), tarifas (`#eTicket`/`#bTicket`/`#fTicket`) e distância, calcula receita esperada vs. combustível + CO₂ calibrado e bloqueia automaticamente aeronaves com prejuízo (ou demanda esgotada `0/0/0`).
+  - Se todas as prontas forem lucrativas, mantém o rápido botão geral `Depart all`; se 1 ou mais forem retidas por demanda insuficiente, comuta automaticamente para `selective_dispatch(..., extra_blocked=...)`, despachando apenas as lucrativas e registrando o relatório em `dispatch_profitability.json`.
+- **Reformulação Visual & Ergonômica das 6 telas (`assets/web/css/cockpit120.css`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261226b`):**
+  - **Visão Geral (`#overview`):** `Pulso Operacional` reestruturado em grid 5×1 no desktop (eliminado buraco vazio na linha 2, trazendo `Registros` acima da dobra).
+  - **Parâmetros (`#parameters`):** removido cabeçalho triplo redundante e ampliada a barra de busca.
+  - **Rotas (`#routes`):** todos os 7 KPIs em linha única balanceada (`#routeSummary`), barra de busca sem truncamento e controles alinhados em 1 linha.
+  - **Hubs (`#hubs`):** **Novos Hubs** promovido para aba #2, navegação em modo aba de foco único (sem empilhar 7 acordeões abertos) e cards do Cockpit 120% alinhados em 5×1 (sem card órfão).
+  - **Compra de Aeronaves (`#purchase`):** transformada de uma parede vertical de `2.791px` em **4 abas limpas** (`Política & G4`, `Hangar, Troca & Rotas`, `Compra Assistida G3`, `Pedidos & Histórico`, reduzindo altura inicial para `1.055px` / `-62%`), grid 3×2 sem vazios, `.c120-check-card` com destaque esmeralda quando ativo e divisores limpos `.c120-subpanel` sem bordas duplas, integrando o novo controle de demanda pré-despacho.
+  - **Treinamento (`#training`):** grid de 2 colunas no desktop + busca instantânea + filtro **`Selecionadas`** (`3.382px → 2.347px`), além de ocultar botões redundantes `← Voltar ao painel` no desktop e aplicar `tabular-nums`, feedback tátil e `prefers-reduced-motion`.
+- **Validação:** `tests/test_fleet_automation_and_hubs.py` + `test_selective_depart.py` + suíte G4/treinamento/UI (**75/75 pytest aprovados**), `node --check`, `ruff check`, `compileall` e auditoria visual + E2E em Chrome headless nas 6 telas (desktop `1440px` e mobile `390px`, **`0px` overflow** e **`0` erros JS**).
+
 ## 2026-12-26 — Instalação do AG Kit (`vudovn/ag-kit` v2026.8.31) no repositório (`.agents/`)
 
 - Instalado o **Antigravity Kit (`https://github.com/vudovn/ag-kit`, v2026.8.31)** em `.agents/` utilizando o CLI oficial atualizado do repositório (`cli/bin/index.js init`, já que a versão publicada anteriormente no npm ainda procurava o diretório legado `.agent` em vez de `.agents`).

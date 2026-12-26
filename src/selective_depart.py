@@ -83,15 +83,18 @@ class _ReturnToHubRegistry:
     The target is an existing proposal's origin, not an inferred company hub.
     """
 
-    def __init__(self, bot, registry: RouteRegistry):
+    def __init__(self, bot, registry: RouteRegistry, *, extra_blocked: dict[str, str] | None = None):
         self.bot = bot
         self.registry = registry
+        self.extra_blocked = dict(extra_blocked or {})
 
     def __getattr__(self, name):
         return getattr(self.registry, name)
 
     def snapshot(self, *, allow_duplicates: bool = True) -> dict:
         report = self.registry.snapshot(allow_duplicates=allow_duplicates)
+        if self.extra_blocked:
+            report["_extra_blocked"] = dict(self.extra_blocked)
         if getattr(getattr(self.bot, "config", None), "get_bool", lambda *a: False)(
             "options", "reroute_duplicates", False
         ):
@@ -146,7 +149,10 @@ def plan_dispatch(landed_ids: list[str], report: dict, *, now: float | None = No
             continue
         row = rows.get(aircraft_id)
         registration = str(row.get("registration") or aircraft_id) if row else aircraft_id
-        if row is None or not row.get("origin") or not row.get("destination"):
+        extra_blocked = report.get("_extra_blocked") if isinstance(report.get("_extra_blocked"), dict) else {}
+        if aircraft_id in extra_blocked:
+            reason = str(extra_blocked[aircraft_id] or "demanda_nao_cobre_custos")
+        elif row is None or not row.get("origin") or not row.get("destination"):
             reason = "rota_nao_identificada"
         elif row.get("source") not in ("game", "redirecionamento"):
             reason = "rota_nao_confirmada_no_jogo"
@@ -242,7 +248,13 @@ def _refresh_landed_routes(bot, registry, landed_ids, *, limit: int) -> None:
         log.info("Despacho individual: %d rotas revalidadas nos detalhes de Fleet.", refreshed)
 
 
-def selective_dispatch(bot, registry: RouteRegistry, *, limit: int = 20) -> dict:
+def selective_dispatch(
+    bot,
+    registry: RouteRegistry,
+    *,
+    limit: int = 20,
+    extra_blocked: dict[str, str] | None = None,
+) -> dict:
     """Execute verified per-aircraft native controls, never the Depart All button.
 
     Confirm each flight actually moved to the game's inflight list before
@@ -252,7 +264,7 @@ def selective_dispatch(bot, registry: RouteRegistry, *, limit: int = 20) -> dict
     landed = collect_dispatch_rows(bot)
     landed_ids = [row.get("id") for row in landed]
     _refresh_landed_routes(bot, registry, landed_ids, limit=limit)
-    dispatch_registry = _ReturnToHubRegistry(bot, registry)
+    dispatch_registry = _ReturnToHubRegistry(bot, registry, extra_blocked=extra_blocked)
     report = dispatch_registry.snapshot(allow_duplicates=False)
     decisions = plan_dispatch(landed_ids, report)
     native = {str(row["id"]): row.get("native_actions") or [] for row in landed}
