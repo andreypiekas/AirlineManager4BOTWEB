@@ -1,5 +1,20 @@
 # DOING — Registro de Alterações
 
+## 2026-12-26 — Stopover G4, Reajuste Automático de Tarifas, Hangar PAX Automático, Troca de Modelo (Vender X → Comprar Y) e Ranking Inteligente de Novos Hubs
+
+- **1. Stopover (`14.501–25.000 km`) na triagem e compra autônoma G4 (`src/two_stage_screening.py`, `src/autonomous_aircraft_order.py`, `src/fleet.py`, `src/web.py`):**
+  - `screen_native_demand(..., allow_stopover=True)` agora avalia pares até `min(25.000 km, 2 × max_range)` com estimativa conservadora de +3% de desvio e flag `needs_stopover`.
+  - No Estágio 2 do Gate G4 (`autonomous_aircraft_order.py`), rotas acima do alcance direto validam ao vivo um aeroporto de escala real via `find_stopover(...)`, recalculam o lucro com `stopover.total_km` e gravam `stopover_id` em `PostDeliveryRoutingStore`; na entrega (`src/fleet.py` `create_routes`), a rota planejada abre automaticamente já com a escala.
+- **2. Tarifas ótimas + Reajuste automático de tarifas em rotas existentes (`src/route_reprice.py`, `src/settings_schema.py`, `config/defaults.ini`, `src/bot.py`):**
+  - Novo módulo opt-in (`options.auto_reprice_routes = off` por padrão) mapeado no DOM real de `fleet_details.php` (`#eTicket`, `#bTicket`, `#fTicket`, `ticketPriceSuggest(...)` e `set_ticket_prices.php`): revisa até 3 rotas/ciclo (1x/24h por aeronave) e atualiza tarifas com desvio ≥ 2% (e ≥ US\$ 5), aplicando `optimal_fares` quando `optimal_ticket_pricing=on` ou Autoprice quando desligado.
+- **3. Compra Automática de Hangar PAX (US\$) e 4. Troca de Modelo — Vender X e Comprar Y (`src/fleet_automation.py`, `src/bot.py`, `src/web.py`):**
+  - **Hangar PAX Automático** (`hangar_buy`, opt-in `enabled=False`): abre `hangars.php?type=pax`, confere teto máximo (`max_price_usd`), reserva de caixa (`min_cash_reserve_usd`), trava de hangar cheio (`only_when_full`) e limite 24h antes de clicar `hangars.php?mode=upgrade&amount=<1|10>&type=`, com alerta Telegram.
+  - **Troca de Modelo** (`model_swap`, opt-in `enabled=False`): escolhe a aeronave pousada de menor margem 24h do `sell_model` escolhido, valida saldo livre mínimo antes de vender (`min_cash_before_sell_usd`), mercado mínimo do aeroporto (`min_market_pct`) e limite 24h, abre `fleet_sell.php` → `#sellAction` → `fleet_sell.php?mode=do`, alinha `goal_model = buy_model` e atualiza a observação do hangar para o G4 comprar o modelo substituto no mesmo ciclo.
+- **5. Correção da aba `Novos Hubs` (`src/external_hub_ranking.py`, `src/web.py`, `assets/web/js/cockpit120.js`, `?v=20261226a`):**
+  - Adicionado cache TTL de 60 s em `hub_expansion()` (eliminando timeouts de 15–20 s no Raspberry Pi) e criado `GET /api/hubs/external-ranking` (cache 120 s) com o novo painel **«Ranking Inteligente de Novos Hubs (Base Nativa)»** dentro de `05/ Hubs → Novos Hubs` (Top 25 aeroportos fora dos hubs atuais com IATA, pista, preço observado do hub/pontos, melhor rota, lucro/dia, média Top 5, rotas >3M e payback estimado).
+  - Adicionada a seção **«4 · Otimização de Rotas, Hangar PAX Automático & Troca de Modelo»** em `06/ Compra de Aeronaves` (`GET/POST /api/fleet/automation`, protegido por `X-AM4: 1`).
+- **Validação:** `tests/test_fleet_automation_and_hubs.py` + suíte G4/treinamento/UI (`63/63` pytest aprovados), `node --check`, `ruff check`, `compileall` e E2E ao vivo em Chrome headless (`#hubs` e `#purchase` em `1440px` e `390px`, `0px` de overflow, `0` erros JS).
+
 ## 2026-12-06 — Conciliação segura de pedidos `UNKNOWN` sem débito isolado 120s (`game_active_fleet_registration`)
 
 - **Causa raiz corrigida em `src/investment_journal.py` e `src/assisted_aircraft_order.py`:**

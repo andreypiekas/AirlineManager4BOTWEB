@@ -52,6 +52,7 @@ FLEET_SWITCHES = [
     ("auto_repair", "Reparar aeronaves desgastadas"),
     ("auto_check", "Programar A-checks"),
     ("auto_route", "Criar rotas para aeronaves estacionadas"),
+    ("route_stopover", "Usar escala (stopover) em rotas acima do alcance"),
     ("analyze_duplicate_routes", "Analisar e sugerir correções de rotas repetidas"),
     ("allow_duplicate_routes", "Permitir aeronaves na mesma rota (ida/volta)"),
     ("reroute_duplicates", "Substituir rotas repetidas automaticamente"),
@@ -59,6 +60,7 @@ FLEET_SWITCHES = [
     ("auto_seats", "Assentos executiva / primeira conforme a demanda"),
     ("auto_mods", "Melhorias: velocidade, combustível e CO₂"),
     ("optimal_ticket_pricing", "Precificação ótima de passagens (acima do Autoprice)"),
+    ("auto_reprice_routes", "Reajustar automaticamente tarifas de rotas existentes"),
 ]
 AIRCRAFT_SWITCHES = [
     ("collect_engine_catalog", "Pesquisar variantes de motores (somente leitura)"),

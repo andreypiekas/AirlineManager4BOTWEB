@@ -267,6 +267,9 @@ class WebDashboard:
         self.url = ""
         self._screening_lock = threading.Lock()
         self._screening_cache: dict[tuple, tuple[float, dict]] = {}
+        self._hub_expansion_lock = threading.Lock()
+        self._hub_expansion_cache: dict[str, tuple[float, dict]] = {}
+        self._external_ranking_cache: dict[tuple, tuple[float, dict]] = {}
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> bool:
@@ -325,7 +328,16 @@ class WebDashboard:
 
     def hub_expansion(self, *, owned_inventory: dict | None = None,
                       owned_research: dict | None = None) -> dict:
-        """Compare candidate hubs against a recently verified balance."""
+        """Compare candidate hubs against a recently verified balance (TTL-cached 60s when unfiltered)."""
+        use_cache = owned_inventory is None and owned_research is None
+        profile_key = paths.current().label
+        lock = getattr(self, "_hub_expansion_lock", None)
+        cache = getattr(self, "_hub_expansion_cache", None)
+        if use_cache and lock is not None and cache is not None:
+            with lock:
+                cached = cache.get(profile_key)
+                if cached is not None and 0 <= time.time() - cached[0] <= 60.0:
+                    return cached[1]
         if owned_inventory is None:
             owned_inventory = self.hubs()
         capture = snapshot_summary()
@@ -369,7 +381,89 @@ class WebDashboard:
             require_snapshot_scope=True,
             policy=InvestmentPolicy.from_config(self.cfg),
         )
+        if use_cache and lock is not None and cache is not None:
+            with lock:
+                cache[profile_key] = (time.time(), report)
         return report
+
+    def external_hub_ranking(self, *, limit: int = 25) -> dict:
+        """Fast SQLite + hub_expansion.json ranking of top candidate new hubs."""
+        from external_hub_ranking import rank_external_hubs
+
+        market = load_market()
+        goal = (self.cfg.get("settings", "goal_model", "") or "").strip()
+        chosen = next((m for m in market if isinstance(m, dict)
+                       and str(m.get("name", "")).casefold() == goal.casefold()), None)
+        if chosen is None:
+            chosen = next((m for m in market if isinstance(m, dict)
+                           and str(m.get("name", "")).casefold() == "a380-800"), None)
+        if chosen is None and market:
+            chosen = max((m for m in market if isinstance(m, dict)),
+                         key=lambda m: int(m.get("capacity") or 0), default=None)
+        if chosen is None:
+            chosen = {"name": "A380-800", "capacity": 600, "range": 14500, "runway": 9680,
+                      "speed": 945, "fuel": 21.5, "price": 215_629_503}
+
+        stats = self.bot.stats()
+        mode = REALISM if (stats.mode or "").casefold().startswith("real") else EASY
+        fuel_price = float(stats.fuel_price or self.cfg.get_int("settings", "fuel_price_good", 650) or 650)
+        co2_price = float(stats.co2_price or self.cfg.get_int("settings", "co2_price_good", 125) or 125)
+        use_optimal = self.cfg.get_bool("options", "optimal_ticket_pricing", False)
+        allow_stop = self.cfg.get_bool("options", "route_stopover", False)
+        cache_key = (
+            paths.current().label, str(chosen.get("name") or ""), mode.key,
+            int(round(fuel_price)), int(round(co2_price)), use_optimal, allow_stop, int(limit),
+        )
+        lock = getattr(self, "_hub_expansion_lock", None)
+        cache = getattr(self, "_external_ranking_cache", None)
+        if lock is not None and cache is not None:
+            with lock:
+                cached = cache.get(cache_key)
+                if cached is not None and 0 <= time.time() - cached[0] <= 120.0:
+                    return cached[1]
+        hubs_snap = HubRegistry().snapshot().get("hubs") or []
+        owned_ids = [str(h["id"]) for h in hubs_snap if isinstance(h, dict) and h.get("id")]
+        res = rank_external_hubs(
+            model=chosen,
+            owned_hub_ids=owned_ids,
+            mode=mode,
+            fuel_price=fuel_price,
+            co2_price=co2_price,
+            load_factor=max(0.5, min(1.0, float(self.bot.load_factor()))),
+            optimal_pricing=use_optimal,
+            allow_stopover=allow_stop,
+            limit=limit,
+        )
+        if lock is not None and cache is not None:
+            with lock:
+                cache[cache_key] = (time.time(), res)
+        return res
+
+    def fleet_automation(self) -> dict:
+        from fleet_automation import build_fleet_automation_report
+        from route_reprice import RouteRepriceStore
+
+        rep = build_fleet_automation_report()
+        rep["route_options"] = {
+            "route_stopover": self.cfg.get_bool("options", "route_stopover", True),
+            "optimal_ticket_pricing": self.cfg.get_bool("options", "optimal_ticket_pricing", False),
+            "auto_reprice_routes": self.cfg.get_bool("options", "auto_reprice_routes", False),
+        }
+        rep["reprice_state"] = RouteRepriceStore().load()
+        return rep
+
+    def update_fleet_automation(self, payload: dict) -> tuple[int, dict]:
+        from fleet_automation import FleetAutomationStore
+
+        try:
+            FleetAutomationStore().save_plan(payload)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        return HTTPStatus.OK, {
+            "ok": True,
+            "message": "Configurações de hangar automático e troca de modelo salvas com sucesso.",
+            "automation": self.fleet_automation(),
+        }
 
     def external_hub_research(self, *, research_offset: int = 0,
                               research_fingerprint: str | None = None) -> dict:
@@ -902,11 +996,12 @@ class WebDashboard:
             self.cfg.get_bool("options", "optimal_ticket_pricing", False)
             if optimal_pricing is None else bool(optimal_pricing)
         )
+        allow_stop = self.cfg.get_bool("options", "route_stopover", False)
         calibrator = FlightHistoryCalibrator()
         co2_coeff = calibrator.calibrated_co2_coeff(chosen.get("name"))
         cache_key = (
             paths.current().label, str(chosen.get("name") or ""), mode.key,
-            int(round(fuel_price)), int(round(co2_price)), bool(use_optimal),
+            int(round(fuel_price)), int(round(co2_price)), bool(use_optimal), bool(allow_stop),
             round(co2_coeff, 4),
         )
         lock = getattr(self, "_screening_lock", None)
@@ -947,6 +1042,7 @@ class WebDashboard:
                 occupied_code_pairs=occupied_codes,
                 top_k=request_k,
                 optimal_pricing=use_optimal,
+                allow_stopover=allow_stop,
                 co2_kg_per_pax_km=co2_coeff,
             )
 
@@ -1642,6 +1738,13 @@ class WebDashboard:
                     return self._json(dashboard.investment_orders())
                 if url.path == "/api/staff/training":
                     return self._json(dashboard.staff_training())
+                if url.path == "/api/fleet/automation":
+                    return self._json(dashboard.fleet_automation())
+                if url.path == "/api/hubs/external-ranking":
+                    params = parse_qs(url.query)
+                    raw_lim = params.get("limit", ["25"])[0]
+                    lim = int(raw_lim) if raw_lim.isdecimal() and 1 <= int(raw_lim) <= 100 else 25
+                    return self._json(dashboard.external_hub_ranking(limit=lim))
                 if url.path == "/api/fleet/replacement-analysis":
                     params = parse_qs(url.query)
                     raw_cost = params.get("hangar_slot_cost", ["181000000"])[0]
@@ -1700,6 +1803,7 @@ class WebDashboard:
                     "/api/research/demand/request",
                     "/api/account/credentials", "/api/account/telegram-detect-chat",
                     "/api/staff/training", "/api/staff/training/refresh",
+                    "/api/fleet/automation",
                 )
                 if (not self._allowed(require_token=admin_probe,
                                       allow_query_token=not (admin_probe or protected_action))
@@ -1762,6 +1866,9 @@ class WebDashboard:
                     return self._json(report, status)
                 elif path == "/api/staff/training/refresh":
                     status, report = dashboard.refresh_staff_training()
+                    return self._json(report, status)
+                elif path == "/api/fleet/automation":
+                    status, report = dashboard.update_fleet_automation(payload)
                     return self._json(report, status)
                 elif path == "/api/routes":
                     ok, message = dashboard.update_routes(payload)

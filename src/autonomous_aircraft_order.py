@@ -508,6 +508,7 @@ def evaluate_and_execute_autonomous_aircraft(
     load_factor = float(bot.load_factor())
     mode = getattr(bot, "mode", EASY) or EASY
     optimal_pricing = bool(cfg.get_bool("options", "optimal_ticket_pricing", False))
+    allow_stopover = bool(cfg.get_bool("options", "route_stopover", False))
     co2_coeff = FlightHistoryCalibrator().calibrated_co2_coeff(model_name, base=CO2_PER_PAX_KM)
 
     screening = screen_native_demand(
@@ -522,6 +523,7 @@ def evaluate_and_execute_autonomous_aircraft(
         top_k=10,
         premium=True,
         optimal_pricing=optimal_pricing,
+        allow_stopover=allow_stopover,
         exclude_event_boosted=True,
         co2_kg_per_pax_km=co2_coeff,
     )
@@ -564,16 +566,39 @@ def evaluate_and_execute_autonomous_aircraft(
         if not all(isinstance(dem.get(k), int) and dem[k] >= 0 for k in ("y", "j", "f")):
             continue
         cand = cand_by_pair.get((str(row["origin_id"]), str(row["destination_id"]))) or {}
-        dist_km = float(detail.get("distance_km") or cand.get("distance_km") or 0)
+        dist_km = float(detail.get("distance_km") or cand.get("direct_distance_km") or cand.get("distance_km") or 0)
         dest_rw = int(detail.get("destination_runway_ft") or detail.get("runway_ft") or 0)
         orig_rw = int(detail.get("origin_runway_ft") or dest_rw)
         model_rw = int(model.get("runway") or 0)
-        if dist_km <= 0 or dist_km > float(model.get("range") or 0):
+        model_range = float(model.get("range") or 0)
+        upper_range = min(25000.0, model_range * 2.0) if allow_stopover else model_range
+        if dist_km <= 0 or dist_km > upper_range:
             continue
         if dest_rw < model_rw or orig_rw < model_rw:
             continue
+        stopover_id = None
+        stopover_code = None
+        eval_dist = dist_km
+        if dist_km > model_range:
+            if not allow_stopover:
+                continue
+            from route_stopover import find_stopover
+
+            stop_obj = find_stopover(
+                bot,
+                {"id": str(row["origin_id"]), "runway": str(orig_rw)},
+                str(row["destination_id"]),
+                int(model_range),
+                int(upper_range),
+                model_rw,
+            )
+            if stop_obj is None:
+                continue
+            stopover_id = str(stop_obj.id)
+            stopover_code = game_code(stopover_id) or str(stop_obj.name)
+            eval_dist = float(getattr(stop_obj, "total_km", 0) or (dist_km * 1.03))
         est = estimate_route(
-            _LiveRouteCandidate(distance=dist_km, y=dem["y"], j=dem["j"], f=dem["f"]),
+            _LiveRouteCandidate(distance=eval_dist, y=dem["y"], j=dem["j"], f=dem["f"]),
             seats=int(model.get("capacity") or 0),
             model=model,
             mode=mode,
@@ -593,7 +618,9 @@ def evaluate_and_execute_autonomous_aircraft(
                 "destination_id": str(row["destination_id"]),
                 "origin_code": game_code(str(row["origin_id"])) or str(row["origin_id"]),
                 "destination_code": game_code(str(row["destination_id"])) or str(row["destination_id"]),
-                "distance_km": int(round(dist_km)),
+                "distance_km": int(round(eval_dist)),
+                "stopover_id": stopover_id,
+                "stopover_code": stopover_code,
                 "cabin_yjf": cabin,
                 "profit_per_day": float(est.profit_per_day),
             }
@@ -760,6 +787,21 @@ def evaluate_and_execute_autonomous_aircraft(
         f"{checkout_cost:,}".replace(",", "."),
     )
     result = execute_assisted_g3_on_worker(bot, order_req, allow_autonomous=True)
+    if live_winner.get("stopover_id") and result.get("intent_key"):
+        try:
+            PostDeliveryRoutingStore().register_plan(
+                intent_key=str(result["intent_key"]),
+                hub_id=live_winner["origin_id"],
+                destination_id=live_winner["destination_id"],
+                stopover_id=str(live_winner["stopover_id"]),
+                model_id=model_id,
+                engine_id=engine_id,
+                configuration_yjf=cab,
+                aircraft_id=result.get("observed_aircraft_id"),
+                optimal_pricing=optimal_pricing,
+            )
+        except Exception:  # noqa: BLE001 - stopover handoff metadata must never break order result
+            pass
     return _save_autonomous_status(
         {
             "state": str(result.get("state") or "unknown").lower(),
@@ -768,6 +810,7 @@ def evaluate_and_execute_autonomous_aircraft(
             "engine_id": engine_id,
             "engine_label": engine_label,
             "route": route_label,
+            "stopover_code": live_winner.get("stopover_code"),
             "cabin_yjf": cab,
             "checkout_cost": checkout_cost,
             "intent_key": result.get("intent_key"),

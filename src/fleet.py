@@ -1602,7 +1602,18 @@ def create_routes(bot: "Bot", max_routes: int) -> int:
                 capable_ids = [str(cid) for cid in (live_det.get("capable_aircraft_ids") or ())]
                 on_route = game_whole_number(live_det.get("occupied"))
                 dist_km = _planned_route_distance_km(bot, str(hub_id), p_dest)
-                if str(aircraft.id) in capable_ids and (allow_duplicates or on_route == 0) and dist_km > 0:
+                p_stop_id = str(planned_handoff.get("stopover_id") or "").strip()
+                needs_stop = bool(p_stop_id) or (dist_km > limit > 0)
+                planned_stop = None
+                if needs_stop and allow_stopover and origin and dist_km > 0:
+                    stop_rw = max(min_runway, to_int(origin["runway"]) or 0) if bot.mode.key == "realism" else min_runway
+                    planned_stop = find_stopover(bot, origin, p_dest, limit, min(25000, limit * 2), stop_rw)
+                can_fly_planned = (
+                    (planned_stop is not None)
+                    if needs_stop
+                    else (str(aircraft.id) in capable_ids)
+                )
+                if can_fly_planned and (allow_duplicates or on_route == 0) and dist_km > 0:
                     dem = (
                         live_det.get("observed_daily_demand")
                         if isinstance(live_det.get("observed_daily_demand"), dict)
@@ -1613,7 +1624,7 @@ def create_routes(bot: "Bot", max_routes: int) -> int:
                     candidate = RouteCandidate(
                         arr_id=p_dest,
                         name=p_code,
-                        distance=dist_km,
+                        distance=float(getattr(planned_stop, "total_km", 0) or dist_km),
                         y=game_whole_number(dem.get("y")) or 0,
                         j=game_whole_number(dem.get("j")) or 0,
                         f=game_whole_number(dem.get("f")) or 0,
@@ -1623,10 +1634,12 @@ def create_routes(bot: "Bot", max_routes: int) -> int:
                             live_det.get("event_demand_boosted") or live_det.get("demand_event_warning")
                         ),
                     )
-                    log.info("%s: aplicando rota planejada pós-entrega %s → %s.",
-                             aircraft.reg, game_code(str(hub_id)) or hub_id, p_code)
+                    via_txt = f" via {planned_stop.name}" if planned_stop else ""
+                    log.info("%s: aplicando rota planejada pós-entrega %s → %s%s.",
+                             aircraft.reg, game_code(str(hub_id)) or hub_id, p_code, via_txt)
                     outcome = create_route(
                         bot, aircraft, candidate, origin_id=hub_id,
+                        stopover=planned_stop,
                         profit_per_day=None,
                         allow_duplicates=allow_duplicates,
                         route_economics=economics,

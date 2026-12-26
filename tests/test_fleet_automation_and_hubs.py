@@ -1,0 +1,316 @@
+"""Tests for external hub ranking, G4 stopover screening, route reprice, auto-hangar, and model swap."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+import external_hub_ranking as ehr  # noqa: E402
+import fleet_automation as fa  # noqa: E402
+import route_reprice as rr  # noqa: E402
+from gamemode import EASY  # noqa: E402
+from two_stage_screening import screen_native_demand  # noqa: E402
+
+
+def _create_demand_db(path: Path, rows: list[tuple]) -> Path:
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE demand ("
+            "origin_id TEXT, destination_id TEXT, y INTEGER, j INTEGER, f INTEGER, "
+            "distance_km REAL, runway_ft INTEGER, event_demand_boosted INTEGER, observed_at REAL)"
+        )
+        db.executemany("INSERT INTO demand VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    return path
+
+
+def test_two_stage_screening_stopover_flag(tmp_path: Path):
+    now = time.time()
+    db_path = _create_demand_db(
+        tmp_path / "native_demand.sqlite3",
+        [
+            # Direct route (10,000 km <= 14,500 km)
+            ("2499", "3939", 900, 400, 200, 10000.0, 12000, 0, now),
+            # Ultra-long route requiring stopover (18,000 km > 14,500 km)
+            ("2499", "1440", 1200, 700, 500, 18000.0, 12000, 0, now),
+        ],
+    )
+    a380 = {"name": "A380-800", "capacity": 600, "range": 14500, "runway": 9680, "speed": 945, "fuel": 21.5}
+
+    direct_only = screen_native_demand(
+        model=a380, mode=EASY, owned_hub_ids=["2499"],
+        allow_stopover=False, demand_db_path=db_path,
+    )
+    assert [r["destination_id"] for r in direct_only["top_k"]] == ["3939"]
+    assert direct_only["top_k"][0]["needs_stopover"] is False
+
+    with_stopover = screen_native_demand(
+        model=a380, mode=EASY, owned_hub_ids=["2499"],
+        allow_stopover=True, demand_db_path=db_path,
+    )
+    dests = {r["destination_id"]: r for r in with_stopover["top_k"]}
+    assert set(dests.keys()) == {"3939", "1440"}
+    assert dests["1440"]["needs_stopover"] is True
+    assert dests["1440"]["direct_distance_km"] == 18000
+    assert dests["1440"]["distance_km"] == int(round(18000 * 1.03))
+
+
+def test_external_hub_ranking_excludes_owned_and_scores_candidates(tmp_path: Path):
+    now = time.time()
+    db_path = _create_demand_db(
+        tmp_path / "native_demand.sqlite3",
+        [
+            ("2499", "3939", 1000, 600, 350, 5000.0, 12000, 0, now),
+            ("2499", "1440", 1400, 800, 450, 13000.0, 12000, 0, now),
+        ],
+    )
+    exp_path = tmp_path / "hub_expansion.json"
+    exp_path.write_text(json.dumps({
+        "candidates": {
+            "1440": {"id": "1440", "name": "Los Angeles", "code": "LAX", "hub_price": 45_000_000, "hub_points": 20},
+            "3939": {"id": "3939", "name": "Kunming", "code": "KMG", "hub_price": 18_000_000, "hub_points": 20},
+        }
+    }), encoding="utf-8")
+    a380 = {
+        "name": "A380-800", "capacity": 600, "range": 14500, "runway": 9680,
+        "speed": 945, "fuel": 21.5, "price": 215_629_503,
+    }
+    res = ehr.rank_external_hubs(
+        model=a380, owned_hub_ids=["2499"], demand_db_path=db_path, hub_expansion_path=exp_path,
+    )
+    assert res["status"] == "ok"
+    ids = [h["hub_id"] for h in res["hubs"]]
+    assert "2499" not in ids
+    assert set(ids) == {"1440", "3939"}
+    lax = next(h for h in res["hubs"] if h["hub_id"] == "1440")
+    assert lax["code"] == "LAX"
+    assert lax["hub_price_usd"] == 45_000_000
+    assert lax["estimated_payback_days"] is not None and lax["estimated_payback_days"] > 0
+
+
+def test_route_reprice_parsing_and_cycle(tmp_path: Path, monkeypatch):
+    panel = rr.parse_ticket_panel({
+        "e": "3623", "b": "7466", "f": "11559",
+        "auto_onclick": "playSound('neutral_click');ticketPriceSuggest(3623,7466,11559,this,344);",
+        "save_onclick": "Ajax('set_ticket_prices.php?e='+$('#eTicket').val()+'&id=36280264','runme',this);",
+        "has_save": True,
+    })
+    assert panel is not None
+    assert panel["current"] == (3623, 7466, 11559)
+    assert panel["autoprice"] == (3623, 7466, 11559)
+    assert panel["route_id"] == "36280264"
+    assert rr.needs_reprice((3623, 7466, 11559), (3984, 8062, 12251)) is True
+    assert rr.needs_reprice((3984, 8062, 12251), (3984, 8062, 12251)) is False
+
+    monkeypatch.setattr(
+        rr.RouteRegistry, "snapshot",
+        lambda self: {"current_relations": [{"aircraft_id": "24133203", "registration": "PP-0103-4", "route_key": "DAC-MAD"}]},
+    )
+    applied_calls = []
+
+    class _FakeCfg:
+        def get_bool(self, sec, key, default=False):
+            return key in ("auto_reprice_routes", "optimal_ticket_pricing")
+
+    class _FakeBot:
+        config = _FakeCfg()
+        stopping = False
+        _observation_only = False
+        dry_run = False
+        mode = EASY
+
+        def open_popup(self, *a, **kw): pass
+        def close_popup(self, **kw): pass
+        def ajax(self, *a, **kw): pass
+        def pause(self, *a, **kw): pass
+
+        def js(self, script, *args):
+            if "ticketPriceSuggest" in script:
+                return {
+                    "e": "3623", "b": "7466", "f": "11559",
+                    "auto_onclick": "ticketPriceSuggest(3623,7466,11559,this,344);",
+                    "save_onclick": "Ajax('set_ticket_prices.php?e=1&id=36280264','runme',this);",
+                    "has_save": True,
+                }
+            applied_calls.append(args)
+            return True
+
+    store = rr.RouteRepriceStore(data_dir=tmp_path)
+    out = rr.run_route_reprice_cycle(_FakeBot(), store=store)
+    assert out["status"] == "ok"
+    assert out["checked"] == 1
+    assert out["adjusted"] == 1
+    assert applied_calls == [(3984, 8062, 12251)]
+    # Second run within 24h is throttled
+    out2 = rr.run_route_reprice_cycle(_FakeBot(), store=store)
+    assert out2["status"] == "up_to_date"
+
+
+def test_fleet_automation_validation_hangar_buy_and_model_swap(tmp_path: Path, monkeypatch):
+    store = fa.FleetAutomationStore(data_dir=tmp_path)
+    assert store.load_plan()["hangar_buy"]["enabled"] is False
+    assert store.load_plan()["model_swap"]["enabled"] is False
+
+    with pytest.raises(ValueError):
+        store.validate_plan({"model_swap": {"enabled": True, "sell_model": ""}})
+    with pytest.raises(ValueError):
+        store.validate_plan({"model_swap": {"enabled": True, "sell_model": "A380-800", "buy_model": "A380-800"}})
+    with pytest.raises(ValueError):
+        store.validate_plan({"hangar_buy": {"amount": 5}})
+
+    ok, reason = fa.evaluate_hangar_buy_readiness(
+        {"enabled": True, "only_when_full": True, "max_price_usd": 300_000_000,
+         "min_cash_reserve_usd": 50_000_000, "max_buys_per_24h": 1},
+        hangar_free=0, quote_price_usd=250_000_000, free_cash_usd=400_000_000, buys_24h=0,
+    )
+    assert ok is True and reason == "pronto"
+    ok2, reason2 = fa.evaluate_hangar_buy_readiness(
+        {"enabled": True, "only_when_full": True, "max_price_usd": 200_000_000,
+         "min_cash_reserve_usd": 50_000_000, "max_buys_per_24h": 1},
+        hangar_free=0, quote_price_usd=250_000_000, free_cash_usd=400_000_000, buys_24h=0,
+    )
+    assert ok2 is False and reason2 == "preco_acima_do_teto"
+
+    # End-to-end Model Swap cycle (sells lowest-margin MC-21-400)
+    store.save_plan({
+        "hangar_buy": {"enabled": False},
+        "model_swap": {
+            "enabled": True,
+            "sell_model": "MC-21-400",
+            "buy_model": "A380-800",
+            "min_cash_before_sell_usd": 220_000_000,
+            "min_market_pct": 70,
+            "only_when_hangar_full": True,
+            "max_swaps_per_24h": 2,
+            "notify_telegram": True,
+        },
+    })
+    monkeypatch.setattr(fa, "_read_last_hangar_observation", lambda: {"capacity": 275, "occupied": 275, "free": 0})
+    monkeypatch.setattr(
+        fa.RouteRegistry, "snapshot",
+        lambda self: {
+            "current_relations": [
+                {"aircraft_id": "10", "registration": "PP-HIGH", "model": "MC-21-400", "route_key": "A-B",
+                 "last_24h": {"estimated_operating_margin": 900_000}},
+                {"aircraft_id": "20", "registration": "PP-LOW", "model": "MC-21-400", "route_key": "C-D",
+                 "last_24h": {"estimated_operating_margin": 250_000}},
+            ]
+        },
+    )
+    sold_ids = []
+    notified = []
+
+    class _FakeBot:
+        stopping = False
+        _observation_only = False
+        dry_run = False
+
+        def read_money(self): return 300_000_000
+        def open_popup(self, *a, **kw): pass
+        def close_popup(self, **kw): pass
+        def ajax(self, *a, **kw): pass
+        def pause(self, *a, **kw): pass
+        def notify(self, msg, category="aircraft"): notified.append((msg, category))
+
+        def js(self, script, *args):
+            if "READ_SELL" in script or "available:" in script:
+                return {"available": True, "onclick": "fleet_sell.php"}
+            if "mode=do" in script and "doBtn.click" in script:
+                sold_ids.append(args[0])
+                return True
+            if "has_confirm_button" in script:
+                return {"has_confirm_button": True, "value_text": "$ 470,154",
+                        "original_text": "$ 5,664,503", "full_text": "Market 83% $ 470,154"}
+            return True
+
+    import maintenance_ledger
+    monkeypatch.setattr(maintenance_ledger.MaintenanceLedger, "entries", lambda self: [])
+
+    out = fa.run_fleet_automation_cycle(_FakeBot(), store=store)
+    assert out["swap"]["state"] == "sold"
+    assert out["swap"]["registration"] == "PP-LOW"
+    assert sold_ids == ["20"]
+    assert len(notified) == 1
+    assert "PP-LOW" in notified[0][0]
+
+
+def test_web_api_external_ranking_and_fleet_automation(tmp_path: Path, monkeypatch):
+    import paths as paths_mod
+    from config import AppConfig
+    from web import WebDashboard
+
+    fake_profile = SimpleNamespace(
+        data=tmp_path,
+        session=tmp_path / "session",
+        logs=tmp_path / "logs",
+        settings=tmp_path / "settings.ini",
+        secrets=tmp_path / "secrets.ini",
+        label="test",
+        is_main=True,
+    )
+    monkeypatch.setattr(paths_mod, "current", lambda: fake_profile)
+
+    cfg = AppConfig()
+    cfg.set("web", "host", "127.0.0.1")
+    cfg.set("web", "port", "0")
+    dummy_bot = SimpleNamespace(
+        running=False,
+        is_alive=lambda: False,
+        state="Parado",
+        start=lambda: None,
+        stop=lambda: None,
+        load_factor=lambda: 0.85,
+        stats=lambda: SimpleNamespace(money=None, fuel_price=None, co2_price=None, mode="easy"),
+    )
+    dash = WebDashboard(dummy_bot, cfg, SimpleNamespace(since=lambda n=0: [], last_id=0))
+    assert dash.start() is True
+    try:
+        base = f"http://127.0.0.1:{dash.server.server_port}"
+        with urllib.request.urlopen(f"{base}/api/hubs/external-ranking", timeout=5) as r:
+            assert r.status == 200
+            body = json.loads(r.read().decode("utf-8"))
+            assert "hubs" in body
+
+        with urllib.request.urlopen(f"{base}/api/fleet/automation", timeout=5) as r:
+            assert r.status == 200
+            body = json.loads(r.read().decode("utf-8"))
+            assert body["plan"]["hangar_buy"]["enabled"] is False
+            assert body["plan"]["model_swap"]["enabled"] is False
+
+        req_no_csrf = urllib.request.Request(
+            f"{base}/api/fleet/automation",
+            data=json.dumps({"hangar_buy": {"enabled": True}}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(req_no_csrf, timeout=5)
+        assert exc.value.code == 403
+
+        req_ok = urllib.request.Request(
+            f"{base}/api/fleet/automation",
+            data=json.dumps({
+                "hangar_buy": {"enabled": True, "amount": 1, "max_price_usd": 600_000_000},
+                "model_swap": {"enabled": True, "sell_model": "MC-21-400", "buy_model": "A380-800"},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-AM4": "1"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_ok, timeout=5) as r:
+            assert r.status == 200
+            saved = json.loads(r.read().decode("utf-8"))
+            assert saved["ok"] is True
+            assert saved["automation"]["plan"]["model_swap"]["sell_model"] == "MC-21-400"
+    finally:
+        dash.stop()

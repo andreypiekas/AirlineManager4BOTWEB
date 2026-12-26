@@ -3267,8 +3267,450 @@
     if (location.hash === "#training") loadTraining();
   }
 
+  // =========================================================================
+  // 5. FAST EXTERNAL HUB RANKING (inside 05/ Hubs -> Novos Hubs)
+  // =========================================================================
+  function mountExternalHubRanking() {
+    const expCard = document.getElementById("hubExpansionStatus")?.closest(".hub-subsection")
+      || document.getElementById("hubExpansionGrid")?.closest(".hub-subsection");
+    if (!expCard || expCard.dataset.extRankingMounted === "1") return;
+    expCard.dataset.extRankingMounted = "1";
+
+    const box = el("section", "c120-pcard");
+    box.id = "extHubRankingPanel";
+    box.style.marginBottom = "16px";
+
+    const head = el("div", "c120-pcard-head");
+    const hLeft = el("div");
+    hLeft.appendChild(el("h2", "", "Ranking Inteligente de Novos Hubs (Base Nativa)"));
+    hLeft.appendChild(el("p", "", "Melhores aeroportos fora dos seus hubs atuais combinando demanda real (SQLite), pistas aptas, preço observado do hub e economia do modelo alvo."));
+    head.appendChild(hLeft);
+
+    const hRight = el("div", "c120-actions");
+    const searchInp = document.createElement("input");
+    searchInp.type = "search";
+    searchInp.placeholder = "Filtrar IATA ou cidade…";
+    searchInp.className = "c120-input";
+    searchInp.style.maxWidth = "210px";
+    const btnReload = elIcon("button", "c120-btn c120-btn-sm", "refresh", "Atualizar ranking", true);
+    btnReload.type = "button";
+    hRight.append(searchInp, btnReload);
+    head.appendChild(hRight);
+    box.appendChild(head);
+
+    const metaBar = el("div", "c120-train-meta");
+    metaBar.style.marginBottom = "10px";
+    box.appendChild(metaBar);
+
+    const tblWrap = el("div", "c120-table-wrap");
+    box.appendChild(tblWrap);
+
+    expCard.prepend(box);
+
+    let lastData = null;
+    let loading = false;
+
+    function renderRanking() {
+      metaBar.replaceChildren();
+      tblWrap.replaceChildren();
+      if (!lastData) {
+        tblWrap.appendChild(el("p", "c120-card-sub", "Carregando ranking de novos hubs…"));
+        return;
+      }
+      metaBar.appendChild(el("span", "c120-badge", "Modelo: " + (lastData.model_name || "A380-800")));
+      metaBar.appendChild(el("span", "c120-badge", (lastData.candidates_scored || 0) + " aeroportos avaliados"));
+      metaBar.appendChild(el("span", "c120-badge", (lastData.with_observed_price || 0) + " com preço coletado"));
+      metaBar.appendChild(el("span", "c120-badge " + (lastData.allow_stopover ? "c120-ok" : ""),
+        "Stopover: " + (lastData.allow_stopover ? "SIM" : "NÃO")));
+
+      const q = (searchInp.value || "").trim().toLowerCase();
+      const hubs = (lastData.hubs || []).filter((h) => {
+        if (!q) return true;
+        return String(h.code || "").toLowerCase().includes(q)
+          || String(h.name || "").toLowerCase().includes(q)
+          || String(h.best_route || "").toLowerCase().includes(q);
+      });
+      if (!hubs.length) {
+        tblWrap.appendChild(el("p", "c120-card-sub", "Nenhum novo hub encontrado com demanda registrada para o filtro atual."));
+        return;
+      }
+      const tbl = el("table", "c120-table");
+      const thead = el("thead");
+      const hr = el("tr");
+      for (const label of ["#", "Aeroporto", "Pista", "Preço Hub", "Melhor Rota Est.", "Lucro/Dia Est.", "Média Top 5", "Rotas >3M", "Payback Est."]) {
+        hr.appendChild(el("th", "", label));
+      }
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+      const tbody = el("tbody");
+      hubs.forEach((h, idx) => {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", String(idx + 1)));
+        const tdName = el("td");
+        tdName.appendChild(el("strong", "", h.code || h.hub_id));
+        if (h.name && h.name !== h.code) {
+          tdName.appendChild(document.createTextNode(" · " + h.name));
+        }
+        tr.appendChild(tdName);
+        tr.appendChild(el("td", "", h.runway_ft ? (h.runway_ft.toLocaleString("pt-BR") + " ft") : "—"));
+        const priceTxt = h.hub_price_usd != null
+          ? (fmtCompact(h.hub_price_usd) + (h.hub_points != null ? (" · " + h.hub_points + " pts") : ""))
+          : "A coletar";
+        tr.appendChild(el("td", "", priceTxt));
+        const tdRoute = el("td");
+        tdRoute.appendChild(document.createTextNode((h.best_route || "—") + (h.best_distance_km ? (" (" + h.best_distance_km.toLocaleString("pt-BR") + " km)") : "")));
+        if (h.best_needs_stopover) {
+          tdRoute.appendChild(document.createTextNode(" "));
+          tdRoute.appendChild(el("span", "c120-badge c120-warning", "Escala"));
+        }
+        tr.appendChild(tdRoute);
+        tr.appendChild(el("td", "", fmtCompact(h.best_profit_per_day)));
+        tr.appendChild(el("td", "", fmtCompact(h.avg_top5_profit_per_day)));
+        tr.appendChild(el("td", "", String(h.strong_routes_count || 0)));
+        tr.appendChild(el("td", "", h.estimated_payback_days != null ? (h.estimated_payback_days + " d") : "—"));
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody);
+      tblWrap.appendChild(tbl);
+    }
+
+    async function loadExternalRanking() {
+      if (loading) return;
+      loading = true;
+      btnReload.disabled = true;
+      try {
+        lastData = await fetchJson("/api/hubs/external-ranking?limit=25");
+        renderRanking();
+      } catch (err) {
+        tblWrap.replaceChildren(el("p", "c120-card-sub", "Erro ao carregar ranking de novos hubs: " + err.message));
+      } finally {
+        loading = false;
+        btnReload.disabled = false;
+      }
+    }
+
+    searchInp.addEventListener("input", renderRanking);
+    btnReload.addEventListener("click", loadExternalRanking);
+
+    const hubsView = document.getElementById("hubsView");
+    if (hubsView) {
+      const obs = new MutationObserver(() => {
+        if (!hubsView.hidden && !lastData) loadExternalRanking();
+      });
+      obs.observe(hubsView, { attributes: true, attributeFilter: ["hidden"] });
+      if (!hubsView.hidden) loadExternalRanking();
+    }
+  }
+
+  // =========================================================================
+  // 6. FLEET AUTOMATION: STOPOVER, REPRICE, AUTO-HANGAR & MODEL SWAP (#purchaseView)
+  // =========================================================================
+  function mountFleetAutomationSection() {
+    const purchaseView = document.getElementById("purchaseView");
+    const purchaseRoot = document.getElementById("purchaseAppRoot");
+    if (!purchaseView || !purchaseRoot || purchaseRoot.dataset.fleetAutoMounted === "1") return;
+    purchaseRoot.dataset.fleetAutoMounted = "1";
+
+    const host = purchaseRoot.querySelector(".c120-purchase-wrap") || purchaseRoot;
+    const sec = el("section", "c120-pcard");
+    sec.id = "fleetAutomationSection";
+
+    const head = el("div", "c120-pcard-head");
+    const hLeft = el("div");
+    hLeft.appendChild(el("h2", "", "4 · Otimização de Rotas, Hangar PAX Automático & Troca de Modelo"));
+    hLeft.appendChild(el("p", "", "Ative escalas (stopover) na triagem G4, reajuste automático de tarifas, compra de vaga de hangar PAX com teto em US$ ou substituição automática de modelos antigos."));
+    head.appendChild(hLeft);
+    const btnReload = elIcon("button", "c120-btn c120-btn-sm", "refresh", "Atualizar", true);
+    btnReload.type = "button";
+    head.appendChild(btnReload);
+    sec.appendChild(head);
+
+    // --- 4A: Route optimization toggles ---
+    const subA = el("div", "c120-train-meta");
+    subA.style.marginBottom = "12px";
+    sec.appendChild(subA);
+
+    const togglesGrid = el("div", "c120-form-grid");
+    togglesGrid.style.marginBottom = "16px";
+    function makeCheckRow(id, title, desc) {
+      const lbl = el("label", "c120-check-card");
+      const textWrap = el("div");
+      textWrap.appendChild(el("strong", "", title));
+      textWrap.appendChild(el("span", "", desc));
+      const inp = document.createElement("input");
+      inp.type = "checkbox";
+      inp.id = id;
+      lbl.append(textWrap, inp);
+      return { lbl, inp };
+    }
+    const ckStopover = makeCheckRow(
+      "faRouteStopover",
+      "Usar Stopover (escala > alcance) no G4 e rotas",
+      "Permite rotas de até 25.000 km com escala na triagem G4 e na criação pós-entrega"
+    );
+    const ckOptPricing = makeCheckRow(
+      "faOptPricing",
+      "Tarifas ótimas (acima do Autoprice)",
+      "Aplica multiplicador ótimo (+6% a +10%) em rotas novas e nos reajustes automáticos"
+    );
+    const ckAutoReprice = makeCheckRow(
+      "faAutoReprice",
+      "Reajustar tarifas de rotas existentes",
+      "Revisa até 3 aeronaves/ciclo (1x/24h por avião) e corrige tarifas defasadas em >= 2%"
+    );
+    togglesGrid.append(ckStopover.lbl, ckOptPricing.lbl, ckAutoReprice.lbl);
+    sec.appendChild(togglesGrid);
+
+    const btnSaveRouteOpts = elIcon("button", "c120-btn c120-btn-sm", "save", "Salvar opções de rota e tarifas", true);
+    btnSaveRouteOpts.type = "button";
+    btnSaveRouteOpts.setAttribute("data-fa-action", "save-route-opts");
+    const routeOptsMsg = el("span", "c120-status-msg", "");
+    const routeActRow = el("div", "c120-actions");
+    routeActRow.style.marginBottom = "18px";
+    routeActRow.append(btnSaveRouteOpts, routeOptsMsg);
+    sec.appendChild(routeActRow);
+
+    // --- 4B: Auto-Buy PAX Hangar ---
+    const hBox = el("div", "c120-pcard");
+    hBox.style.marginBottom = "14px";
+    hBox.appendChild(el("h3", "", "4B · Compra Automática de Hangar PAX (US$)"));
+    const hQuoteLine = el("p", "c120-card-sub", "Preço observado no jogo: carregando…");
+    hBox.appendChild(hQuoteLine);
+
+    const hGrid = el("div", "c120-form-grid");
+    const ckHbEn = makeCheckRow("faHbEnabled", "Ativar compra automática de hangar PAX", "Compra vaga de hangar com dinheiro quando dentro do teto");
+    const ckHbFull = makeCheckRow("faHbFull", "Comprar apenas quando hangar estiver cheio (0 vagas)", "Evita gastar em hangar enquanto ainda houver vaga livre");
+    const ckHbTg = makeCheckRow("faHbTg", "Avisar no Telegram ao comprar hangar", "Notifica vagas adicionadas e valor pago");
+    hGrid.append(ckHbEn.lbl, ckHbFull.lbl, ckHbTg.lbl);
+
+    function makeField(labelText, type, attrs) {
+      const wrap = el("label", "c120-field");
+      wrap.appendChild(el("span", "", labelText));
+      const inp = document.createElement(type === "select" ? "select" : "input");
+      if (type !== "select") inp.type = type;
+      for (const [k, v] of Object.entries(attrs || {})) inp.setAttribute(k, String(v));
+      wrap.appendChild(inp);
+      return { wrap, inp };
+    }
+    const fHbAmount = makeField("Pacote de vagas", "select", {});
+    for (const [val, txt] of [["1", "+1 vaga PAX"], ["10", "+10 vagas PAX"]]) {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = txt;
+      fHbAmount.inp.appendChild(o);
+    }
+    const fHbMaxPrice = makeField("Teto máximo por compra (US$)", "number", { min: 0, step: 1000000 });
+    const fHbReserve = makeField("Reserva mínima de caixa após compra (US$)", "number", { min: 0, step: 1000000 });
+    const fHbMax24h = makeField("Máx. compras de hangar em 24h", "number", { min: 1, max: 20 });
+    hGrid.append(fHbAmount.wrap, fHbMaxPrice.wrap, fHbReserve.wrap, fHbMax24h.wrap);
+    hBox.appendChild(hGrid);
+    sec.appendChild(hBox);
+
+    // --- 4C: Model Swap (Sell X -> Buy Y) ---
+    const sBox = el("div", "c120-pcard");
+    sBox.style.marginBottom = "14px";
+    sBox.appendChild(el("h3", "", "4C · Troca de Modelo (Vender Modelo X → Comprar Modelo Y)"));
+    const sHintLine = el("p", "c120-card-sub", "Vende a aeronave pousada de menor margem do modelo escolhido (quando houver saldo suficiente em caixa) para abrir vaga e comprar o modelo substituto via G4 no mesmo ciclo.");
+    sBox.appendChild(sHintLine);
+
+    const sGrid = el("div", "c120-form-grid");
+    const ckMsEn = makeCheckRow("faMsEnabled", "Ativar troca automática de modelo", "Vende 1 unidade do modelo antigo e dispara compra G4 do novo modelo");
+    const ckMsFull = makeCheckRow("faMsFull", "Só vender quando hangar estiver cheio (0 vagas)", "Desmarque para ir substituindo continuamente enquanto houver saldo");
+    const ckMsTg = makeCheckRow("faMsTg", "Avisar no Telegram ao vender aeronave", "Envia matrícula, valor de revenda e modelo substituto");
+    sGrid.append(ckMsEn.lbl, ckMsFull.lbl, ckMsTg.lbl);
+
+    const fMsSell = makeField("Modelo a vender (da sua frota)", "select", { id: "faMsSellModel" });
+    const fMsBuy = makeField("Modelo substituto a comprar (G4)", "text", { id: "faMsBuyModel", placeholder: "A380-800" });
+    const fMsMinCash = makeField("Saldo mínimo em caixa antes de vender (US$)", "number", { min: 0, step: 1000000 });
+    const fMsMinPct = makeField("Mercado mínimo do aeroporto (%)", "number", { min: 0, max: 95 });
+    const fMsMax24h = makeField("Máx. trocas de modelo em 24h", "number", { min: 1, max: 20 });
+    sGrid.append(fMsSell.wrap, fMsBuy.wrap, fMsMinCash.wrap, fMsMinPct.wrap, fMsMax24h.wrap);
+    sBox.appendChild(sGrid);
+    sec.appendChild(sBox);
+
+    const saveRow = el("div", "c120-actions");
+    const btnSaveAuto = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar Hangar Automático & Troca de Modelo", true);
+    btnSaveAuto.type = "button";
+    btnSaveAuto.setAttribute("data-fa-action", "save-automation");
+    const autoMsg = el("span", "c120-status-msg", "");
+    saveRow.append(btnSaveAuto, autoMsg);
+    sec.appendChild(saveRow);
+
+    const histBox = el("div");
+    histBox.style.marginTop = "12px";
+    sec.appendChild(histBox);
+
+    host.appendChild(sec);
+
+    let autoData = null;
+
+    function hydrate(data) {
+      autoData = data;
+      const ro = data.route_options || {};
+      ckStopover.inp.checked = !!ro.route_stopover;
+      ckOptPricing.inp.checked = !!ro.optimal_ticket_pricing;
+      ckAutoReprice.inp.checked = !!ro.auto_reprice_routes;
+
+      subA.replaceChildren();
+      const repCount = (data.reprice_state && data.reprice_state.adjusted_count) || 0;
+      subA.appendChild(el("span", "c120-badge", "Reajustes de tarifa aplicados: " + repCount));
+      subA.appendChild(el("span", "c120-badge", "Hangares comprados (24h): " + (data.hangar_buys_24h || 0)));
+      subA.appendChild(el("span", "c120-badge", "Trocas de modelo (24h): " + (data.model_swaps_24h || 0)));
+
+      const plan = data.plan || {};
+      const hb = plan.hangar_buy || {};
+      const ms = plan.model_swap || {};
+
+      const obs = data.hangar_observation || {};
+      const quotes = obs.quotes || {};
+      const q1 = quotes["1"] && quotes["1"].cost ? fmtUsd(quotes["1"].cost) : "—";
+      const q10 = quotes["10"] && quotes["10"].cost ? fmtUsd(quotes["10"].cost) : "—";
+      const freeTxt = obs.free != null ? (obs.occupied + "/" + obs.capacity + " (" + obs.free + " livres)") : "Aguardando leitura";
+      const lastHb = data.last_hangar_status ? (" · Último status: " + (data.last_hangar_status.reason || data.last_hangar_status.state)) : "";
+      hQuoteLine.textContent = "Hangar PAX: " + freeTxt + " · +1 vaga: " + q1 + " · +10 vagas: " + q10 + lastHb;
+
+      ckHbEn.inp.checked = !!hb.enabled;
+      ckHbFull.inp.checked = hb.only_when_full !== false;
+      ckHbTg.inp.checked = hb.notify_telegram !== false;
+      fHbAmount.inp.value = String(hb.amount || 1);
+      fHbMaxPrice.inp.value = String(hb.max_price_usd != null ? hb.max_price_usd : 250000000);
+      fHbReserve.inp.value = String(hb.min_cash_reserve_usd != null ? hb.min_cash_reserve_usd : 50000000);
+      fHbMax24h.inp.value = String(hb.max_buys_per_24h || 1);
+
+      ckMsEn.inp.checked = !!ms.enabled;
+      ckMsFull.inp.checked = ms.only_when_hangar_full !== false;
+      ckMsTg.inp.checked = ms.notify_telegram !== false;
+      fMsBuy.inp.value = ms.buy_model || "A380-800";
+      fMsMinCash.inp.value = String(ms.min_cash_before_sell_usd != null ? ms.min_cash_before_sell_usd : 225000000);
+      fMsMinPct.inp.value = String(ms.min_market_pct != null ? ms.min_market_pct : 70);
+      fMsMax24h.inp.value = String(ms.max_swaps_per_24h || 2);
+
+      const models = Array.isArray(data.fleet_models) ? data.fleet_models : [];
+      const curSell = ms.sell_model || "";
+      fMsSell.inp.replaceChildren();
+      const blankOpt = document.createElement("option");
+      blankOpt.value = "";
+      blankOpt.textContent = "— Selecione um modelo da frota —";
+      fMsSell.inp.appendChild(blankOpt);
+      const seen = new Set();
+      for (const m of models) {
+        const opt = document.createElement("option");
+        opt.value = m.model;
+        const mTxt = m.avg_margin_24h_usd != null ? (" · média " + fmtCompact(m.avg_margin_24h_usd) + "/dia") : "";
+        opt.textContent = m.model + " (" + m.count + " un." + mTxt + ")";
+        fMsSell.inp.appendChild(opt);
+        seen.add(m.model);
+      }
+      if (curSell && !seen.has(curSell)) {
+        const extra = document.createElement("option");
+        extra.value = curSell;
+        extra.textContent = curSell + " (configurado)";
+        fMsSell.inp.appendChild(extra);
+      }
+      fMsSell.inp.value = curSell;
+
+      histBox.replaceChildren();
+      const swaps = data.swap_history || [];
+      const hbuys = data.hangar_history || [];
+      if (swaps.length || hbuys.length) {
+        const p = el("p", "c120-card-sub",
+          "Histórico recente — Trocas de modelo: " + swaps.length + " · Expansões de hangar: " + hbuys.length);
+        histBox.appendChild(p);
+      }
+    }
+
+    async function loadAuto() {
+      btnReload.disabled = true;
+      try {
+        const data = await fetchJson("/api/fleet/automation");
+        hydrate(data);
+      } catch (err) {
+        autoMsg.className = "c120-status-msg err";
+        autoMsg.textContent = "Falha ao carregar automações de frota: " + err.message;
+      } finally {
+        btnReload.disabled = false;
+      }
+    }
+
+    btnSaveRouteOpts.addEventListener("click", async () => {
+      btnSaveRouteOpts.disabled = true;
+      routeOptsMsg.className = "c120-status-msg";
+      routeOptsMsg.textContent = "Salvando opções de rota e tarifas…";
+      try {
+        await postJson("/api/settings", {
+          options: {
+            route_stopover: !!ckStopover.inp.checked,
+            optimal_ticket_pricing: !!ckOptPricing.inp.checked,
+            auto_reprice_routes: !!ckAutoReprice.inp.checked,
+          },
+        });
+        routeOptsMsg.className = "c120-status-msg ok";
+        routeOptsMsg.textContent = "Opções de stopover e tarifas salvas!";
+      } catch (err) {
+        routeOptsMsg.className = "c120-status-msg err";
+        routeOptsMsg.textContent = "Erro ao salvar: " + err.message;
+      } finally {
+        btnSaveRouteOpts.disabled = false;
+      }
+    });
+
+    btnSaveAuto.addEventListener("click", async () => {
+      btnSaveAuto.disabled = true;
+      autoMsg.className = "c120-status-msg";
+      autoMsg.textContent = "Salvando hangar automático e troca de modelo…";
+      try {
+        const payload = {
+          hangar_buy: {
+            enabled: !!ckHbEn.inp.checked,
+            only_when_full: !!ckHbFull.inp.checked,
+            amount: parseInt(fHbAmount.inp.value, 10) || 1,
+            max_price_usd: Math.max(0, parseInt(fHbMaxPrice.inp.value, 10) || 0),
+            min_cash_reserve_usd: Math.max(0, parseInt(fHbReserve.inp.value, 10) || 0),
+            max_buys_per_24h: Math.max(1, parseInt(fHbMax24h.inp.value, 10) || 1),
+            notify_telegram: !!ckHbTg.inp.checked,
+          },
+          model_swap: {
+            enabled: !!ckMsEn.inp.checked,
+            sell_model: (fMsSell.inp.value || "").trim(),
+            buy_model: (fMsBuy.inp.value || "A380-800").trim(),
+            min_cash_before_sell_usd: Math.max(0, parseInt(fMsMinCash.inp.value, 10) || 0),
+            min_market_pct: Math.max(0, Math.min(95, parseInt(fMsMinPct.inp.value, 10) || 0)),
+            only_when_hangar_full: !!ckMsFull.inp.checked,
+            max_swaps_per_24h: Math.max(1, parseInt(fMsMax24h.inp.value, 10) || 1),
+            notify_telegram: !!ckMsTg.inp.checked,
+          },
+        };
+        const res = await postJson("/api/fleet/automation", payload);
+        hydrate(res.automation);
+        autoMsg.className = "c120-status-msg ok";
+        autoMsg.textContent = res.message || "Configurações salvas!";
+      } catch (err) {
+        autoMsg.className = "c120-status-msg err";
+        autoMsg.textContent = "Erro ao salvar: " + err.message;
+      } finally {
+        btnSaveAuto.disabled = false;
+      }
+    });
+
+    btnReload.addEventListener("click", loadAuto);
+
+    const obs = new MutationObserver(() => {
+      if (!purchaseView.hidden && !autoData) loadAuto();
+    });
+    obs.observe(purchaseView, { attributes: true, attributeFilter: ["hidden"] });
+    if (!purchaseView.hidden) loadAuto();
+  }
+
   function boot() {
-    for (const fn of [initAvionicsShell, enhanceSettingsView, organizeHubsView, mountPurchaseView, mountTrainingView]) {
+    for (const fn of [
+      initAvionicsShell,
+      enhanceSettingsView,
+      organizeHubsView,
+      mountExternalHubRanking,
+      mountPurchaseView,
+      mountFleetAutomationSection,
+      mountTrainingView,
+    ]) {
       try {
         fn();
       } catch (err) {

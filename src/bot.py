@@ -938,6 +938,12 @@ class Bot:
                         "conferir quadro de pessoal e salários diários")
             self._guard(self._read_header, "atualizar saldo para o planejamento")
             self._guard(lambda: capture_and_plan(self), "consolidar evidências e replanejar expansão")
+            from fleet_automation import run_fleet_automation_cycle
+
+            self._guard(
+                lambda: run_fleet_automation_cycle(self),
+                "avaliar compra automática de hangar e troca de modelo",
+            )
             from autonomous_aircraft_order import (
                 evaluate_and_execute_autonomous_aircraft,
                 is_autonomous_g4_enabled,
@@ -948,6 +954,10 @@ class Bot:
                     lambda: evaluate_and_execute_autonomous_aircraft(self),
                     "avaliar compra autônoma de aeronave (G4)",
                 )
+        if opt("auto_reprice_routes"):
+            from route_reprice import run_route_reprice_cycle
+
+            self._guard(lambda: run_route_reprice_cycle(self), "reajustar tarifas de rotas existentes")
         from staff_training import run_staff_training_cycle
 
         self._guard(lambda: run_staff_training_cycle(self), "conferir e distribuir pontos de treinamento")

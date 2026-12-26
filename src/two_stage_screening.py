@@ -79,6 +79,7 @@ def screen_native_demand(
     top_k: int = DEFAULT_TOP_K,
     premium: bool = True,
     optimal_pricing: bool = False,
+    allow_stopover: bool = False,
     exclude_event_boosted: bool = False,
     co2_kg_per_pax_km: float = CO2_PER_PAX_KM,
     demand_db_path: Path | None = None,
@@ -94,6 +95,7 @@ def screen_native_demand(
             "revalidation_batches": [],
             "model_name": model.get("name"),
             "optimal_pricing": bool(optimal_pricing),
+            "allow_stopover": bool(allow_stopover),
         }
 
     max_range = float(model.get("range") or 0)
@@ -108,15 +110,17 @@ def screen_native_demand(
             "revalidation_batches": [],
             "model_name": model.get("name"),
             "optimal_pricing": bool(optimal_pricing),
+            "allow_stopover": bool(allow_stopover),
         }
 
     hub_filter = [str(h).strip() for h in (owned_hub_ids or ()) if str(h).strip()]
     occ_ids = _occupied_pair_keys(occupied_id_pairs)
     occ_codes = _occupied_pair_keys(occupied_code_pairs)
     limit_k = max(1, min(100, int(top_k)))
+    upper_distance = min(25000.0, max_range * 2.0) if allow_stopover else max_range
 
     where_clause = "WHERE distance_km IS NOT NULL AND distance_km >= ? AND distance_km <= ?"
-    params: list[Any] = [float(min_distance_km), float(max_range)]
+    params: list[Any] = [float(min_distance_km), float(upper_distance)]
     if min_runway > 0:
         where_clause += " AND (runway_ft IS NULL OR runway_ft >= ?)"
         params.append(min_runway)
@@ -181,8 +185,12 @@ def screen_native_demand(
                 if code_pair in occ_codes:
                     continue
             feasible += 1
-            cand = _ScreeningCandidate(float(dist_km), int(y), int(j), int(f))
-            fares = mode_fares(mode, float(dist_km), optimal=optimal_pricing)
+            raw_dist = float(dist_km)
+            needs_stopover = bool(allow_stopover and raw_dist > max_range)
+            # Conservative 3% detour estimate for stopover legs (exact stopover validated live in Stage 2).
+            eff_dist = min(25000.0, raw_dist * 1.03) if needs_stopover else raw_dist
+            cand = _ScreeningCandidate(eff_dist, int(y), int(j), int(f))
+            fares = mode_fares(mode, eff_dist, optimal=optimal_pricing)
             econ = estimate_route(
                 cand,
                 seats=capacity,
@@ -202,7 +210,9 @@ def screen_native_demand(
                 "origin_code": o_code,
                 "destination_id": dest_id,
                 "destination_code": d_code,
-                "distance_km": int(round(float(dist_km))),
+                "distance_km": int(round(eff_dist)),
+                "direct_distance_km": int(round(raw_dist)),
+                "needs_stopover": needs_stopover,
                 "runway_ft": int(runway_ft) if runway_ft is not None else None,
                 "daily_demand": {"y": int(y), "j": int(j), "f": int(f)},
                 "layout_yjf": {"y": econ.layout[0], "j": econ.layout[1], "f": econ.layout[2]},
@@ -243,6 +253,7 @@ def screen_native_demand(
         "model_name": model.get("name"),
         "mode": mode.key,
         "optimal_pricing": bool(optimal_pricing),
+        "allow_stopover": bool(allow_stopover),
         "fuel_price": fuel_price,
         "co2_price": co2_price,
         "co2_kg_per_pax_km": co2_kg_per_pax_km,
