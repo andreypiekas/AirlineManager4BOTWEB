@@ -1,5 +1,15 @@
 # DOING — Registro de Alterações
 
+## 2026-12-26 — Instalação do AG Kit (`vudovn/ag-kit` v2026.8.31) no repositório (`.agents/`)
+
+- Instalado o **Antigravity Kit (`https://github.com/vudovn/ag-kit`, v2026.8.31)** em `.agents/` utilizando o CLI oficial atualizado do repositório (`cli/bin/index.js init`, já que a versão publicada anteriormente no npm ainda procurava o diretório legado `.agent` em vez de `.agents`).
+- Componentes instalados em `.agents/` (com manifesto gerenciado em `.agents/.ag-kit/` para futuras atualizações via `ag-kit update`):
+  - **20 agentes especialistas** (`.agents/agent/`)
+  - **47 skills** (`.agents/skills/`)
+  - **13 workflows** (`.agents/workflows/`)
+  - **6 regras** (`.agents/rules/`), **hooks** (`.agents/hooks/` e `.agents/hooks.json`), **memória** (`.agents/memory/`) e **configuração MCP exemplo** (`.agents/mcp_config.json`).
+- **Validação:** `ruff check`, `pytest` (`17/17` testes de treinamento, automação de frota e cobertura de traduções) e integridade do workspace preservados sem conflitos com `AGENTS.md`.
+
 ## 2026-12-26 — Stopover G4, Reajuste Automático de Tarifas, Hangar PAX Automático, Troca de Modelo (Vender X → Comprar Y) e Ranking Inteligente de Novos Hubs
 
 - **1. Stopover (`14.501–25.000 km`) na triagem e compra autônoma G4 (`src/two_stage_screening.py`, `src/autonomous_aircraft_order.py`, `src/fleet.py`, `src/web.py`):**
