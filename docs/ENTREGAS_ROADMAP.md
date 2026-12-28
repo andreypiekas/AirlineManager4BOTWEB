@@ -7,7 +7,7 @@
   - `_depart_all()` agora monitora `#landedList` e `#inflightList` a cada lote, repete até 25 lotes enquanto houver avanço real (recarregando `routes.php` entre lotes), faz fallback seguro para `#listDepartAll` quando `#departAll` deixa de avançar com aviões pousados, e para imediatamente se não houver progresso (combustível/CO₂/manutenção).
   - `_cycle()` dispara nova rodada imediata de `_depart_all()` no mesmo ciclo se aeronaves permaneceram pousadas e `_check_market()` acabou de comprar combustível/CO₂.
   - `selective_dispatch()` e `route_list_dispatch()` agora aceitam até `100` aeronaves por padrão e paginam `Next` (`routes.php?start=...`) quando há aeronaves aprovadas além da página 1.
-- Validado com `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/mercado/automação (**77/77 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+- Validado com `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/mercado/automação (**77/77 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** (`90f01e2`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-departall-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 111/111 SHA-256 incluindo `config/defaults.ini`, `HTTP 403` sem token na LAN, rollback `melhorias120-fuelcoupon-arm64`).
 
 ## 2026-12-28 — Suporte a Cupom de Desconto de Combustível (`fuel.php`)
 
