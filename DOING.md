@@ -1,5 +1,17 @@
 # DOING — Registro de Alterações
 
+## 2026-12-28 — Suporte a Cupom de Desconto de Combustível no Mercado (`fuel.php`)
+
+- **Mapeamento ao vivo do DOM real de `fuel.php` (somente leitura, com cupom `-25%` ativo):**
+  - Confirmado que o jogo aplica o cupom automaticamente na compra (sem checkbox/botão extra), exibindo o preço bruto sem desconto em `Current price` (`<b>$ 2,130</b>`), o selo `.pack-discount > .discount-star` (`-25%`) e o total já com desconto em `#sumCost` (`$1,598` para `1.000 Lbs`, `$3,195` para `2.000 Lbs` e `$15,975` para `10.000 Lbs`, seguindo `round(raw * (100 - pct) * qty / 100_000)`).
+- **Detecção e cálculo de preço efetivo (`config/defaults.ini`, `src/market.py`, `src/bot.py`):**
+  - Adicionados os seletores `fuel_discount`, `fuel_sum_cost`, `co2_discount` e `co2_sum_cost` em `config/defaults.ini` (lidos com `timeout=0`, sem atraso quando não há cupom).
+  - Adicionados `parse_discount_pct()`, `effective_market_price()`, `market_purchase_cost()` e `market_affordable_quantity()` em `src/market.py`, com fallback automático via `#sumCost` + `#amountInput` caso a classe do selo mude no futuro.
+  - Em `Bot._trade()` (`src/bot.py`): o bot passa a comparar o **preço efetivo com desconto** contra `buy_at` (`fuel_price_good` / `smart_buy`) e `excellent_at`, calcula a quantidade comprável e o custo real com desconto (registrando o custo efetivo pago em `stock_price`, `fuel_spent`, logs e Telegram com `cupom -XX%`), mas mantém o **preço bruto sem desconto** em `PriceHistory` (`prices.json`) e `MarketQuote` para nunca distorcer percentis históricos nem o ROI de longo prazo após o fim do cupom.
+- **Painel Web (`src/dashboard.py`, `assets/web/index.html`):**
+  - Expostos `discount_pct` e `raw_price` no snapshot de `/api/status` (`fuel` / `co2`) e exibido `(-XX% · US$ bruto)` no card de Combustível/CO₂ da Visão Geral quando houver cupom ativo.
+- **Validação:** 7 novos testes em `tests/test_market.py` (`83/83` pytest aprovados junto a `test_translation_coverage.py`, `test_parked_route_quote.py` e `test_melhorias_120.py`), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard` (`/`, `/api/status`).
+
 ## 2026-12-26 — Filtro de Demanda Pré-Despacho (lucratividade por voo) + Reformulação Visual & Ergonômica das 6 Telas
 
 - **Análise de demanda antes de despachar (`src/dispatch_profitability.py`, `src/bot.py`, `src/selective_depart.py`, `src/settings_schema.py`, `config/defaults.ini`, `src/help_texts.py`, `src/web.py`):**

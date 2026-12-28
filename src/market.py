@@ -109,6 +109,67 @@ def buy_thresholds(fixed: int, history: Optional[int] = None, top: Optional[int]
     return buy_at, excellent_at if excellent_at < buy_at else None
 
 
+_MINUS_DISCOUNT_RE = re.compile(r"-\s*(\d{1,2})\s*%")
+_ANY_DISCOUNT_RE = re.compile(r"(?:-\s*)?(\d{1,2})\s*%")
+
+
+def parse_discount_pct(text: Optional[str], *, strict_minus: bool = False) -> Optional[int]:
+    """Extract an active market coupon percentage (1..99), such as '-25%' from .discount-star."""
+    if not text:
+        return None
+    pattern = _MINUS_DISCOUNT_RE if strict_minus else _ANY_DISCOUNT_RE
+    match = pattern.search(text)
+    if not match:
+        return None
+    pct = int(match.group(1))
+    return pct if 0 < pct < 100 else None
+
+
+def effective_market_price(
+    raw_price: Optional[int],
+    discount_pct: Optional[int] = None,
+    *,
+    sum_cost: Optional[int] = None,
+    amount: Optional[int] = None,
+) -> tuple[Optional[int], int]:
+    """Return ``(effective_price_per_1000, applied_discount_pct)`` accounting for active coupons.
+
+    AM4 displays the undiscounted market price in ``Current price`` while applying any active
+    fuel discount coupon automatically to ``#sumCost`` and to purchases.
+    """
+    if raw_price is None or raw_price <= 0:
+        return raw_price, 0
+    if discount_pct is not None and 0 < discount_pct < 100:
+        effective = max(1, (raw_price * (100 - discount_pct) + 50) // 100)
+        return effective, int(discount_pct)
+    if sum_cost is not None and sum_cost > 0 and amount is not None and amount > 0:
+        expected_raw = raw_price * amount / 1000.0
+        if 0 < sum_cost < expected_raw:
+            unit_from_sum = max(1, int(round(sum_cost * 1000.0 / amount)))
+            implied_pct = int(round((raw_price - unit_from_sum) * 100.0 / raw_price))
+            if unit_from_sum < raw_price and 0 < implied_pct < 100:
+                return unit_from_sum, implied_pct
+    return raw_price, 0
+
+
+def market_purchase_cost(raw_price: int, quantity: int, discount_pct: int = 0) -> int:
+    """Estimated total purchase cost matching AM4's rounded coupon pricing."""
+    if raw_price <= 0 or quantity <= 0:
+        return 0
+    if 0 < discount_pct < 100:
+        return int((raw_price * (100 - discount_pct) * quantity + 50_000) // 100_000)
+    return raw_price * quantity // 1000
+
+
+def market_affordable_quantity(spendable: int, raw_price: int, discount_pct: int = 0) -> int:
+    """Maximum fuel/CO2 quantity affordable with *spendable* cash at *raw_price* and *discount_pct*."""
+    if spendable <= 0 or raw_price <= 0:
+        return 0
+    if 0 < discount_pct < 100:
+        return int(spendable * 100_000 // (raw_price * (100 - discount_pct)))
+    return int(spendable * 1000 // raw_price)
+
+
 class PriceHistory:
     def __init__(self, path: Optional[Path] = None, keep_days: int = 14):
         self.path = Path(path or history_file())

@@ -68,9 +68,11 @@ def goal_status(cfg: "AppConfig", market: list[dict], money: Optional[int], inco
 
 
 def _tank(holding: Optional[int], capacity: Optional[int], price: Optional[int], buy_at: Optional[int],
-          record: Optional[list]) -> dict:
+          record: Optional[list], discount_pct: int = 0, raw_price: Optional[int] = None) -> dict:
     pct = holding * 100 / capacity if holding is not None and capacity else None
     return {"holding": holding, "capacity": capacity, "pct": pct, "price": price, "buy_at": buy_at,
+            "discount_pct": discount_pct or None,
+            "raw_price": raw_price if discount_pct else None,
             "record": record[0] if record else None, "record_at": record[1] if record else None}
 
 
@@ -103,8 +105,10 @@ def snapshot(bot: "Bot", cfg: "AppConfig", state: dict, market: list[dict], rest
         "points": stats.points,
         "reputation": stats.reputation,
         "campaign_left": campaign_left,
-        "fuel": _tank(stats.fuel, stats.fuel_capacity, stats.fuel_price, stats.fuel_buy_at, records.get("fuel")),
-        "co2": _tank(stats.co2, stats.co2_capacity, stats.co2_price, stats.co2_buy_at, records.get("co2")),
+        "fuel": _tank(stats.fuel, stats.fuel_capacity, stats.fuel_price, stats.fuel_buy_at, records.get("fuel"),
+                      getattr(stats, "fuel_discount_pct", 0) or 0, getattr(stats, "fuel_raw_price", None)),
+        "co2": _tank(stats.co2, stats.co2_capacity, stats.co2_price, stats.co2_buy_at, records.get("co2"),
+                     getattr(stats, "co2_discount_pct", 0) or 0, getattr(stats, "co2_raw_price", None)),
         "fleet": fleet_summary(stats, now=now),
         "worker_activity": bot.worker_activity() if hasattr(bot, "worker_activity") else None,
         "goal": {

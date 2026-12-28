@@ -49,7 +49,17 @@ from helpers import clean_response, first_int, fmt, fmt_duration, game_whole_num
 from economy import (add_money_sample, fmt_days, fmt_money, goal_progress, income_per_day, revenue_per_day, state_file,
                      usage_per_day)
 from maintenance import run_maintenance
-from market import MarketQuote, PriceHistory, buy_thresholds, chart_prices, observed_market_quote
+from market import (
+    MarketQuote,
+    PriceHistory,
+    buy_thresholds,
+    chart_prices,
+    effective_market_price,
+    market_affordable_quantity,
+    market_purchase_cost,
+    observed_market_quote,
+    parse_discount_pct,
+)
 from marketing import run_marketing
 from notify import Telegram, esc
 from paths import current, worker_lock, write_atomic
@@ -123,9 +133,13 @@ class Stats:
     fuel: Optional[int] = None
     fuel_capacity: Optional[int] = None
     fuel_price: Optional[int] = None
+    fuel_raw_price: Optional[int] = None
+    fuel_discount_pct: int = 0
     co2: Optional[int] = None
     co2_capacity: Optional[int] = None
     co2_price: Optional[int] = None
+    co2_raw_price: Optional[int] = None
+    co2_discount_pct: int = 0
     fuel_quote: Optional[MarketQuote] = None
     co2_quote: Optional[MarketQuote] = None
     fuel_buy_at: Optional[int] = None
@@ -683,10 +697,11 @@ class Bot:
         if stats.money is not None and isinstance(start, int):
             diff = stats.money - start
             delta = f" ({'+' if diff >= 0 else '-'}${fmt(abs(diff))} desde o último resumo)"
+        fuel_disc = f" (-{stats.fuel_discount_pct}%)" if stats.fuel_discount_pct else ""
         lines = [
             f"📊 <b>Resumo diário</b> {time.strftime('%d/%m/%Y', now)}",
             f"💰 Saldo: ${fmt(stats.money)}{esc(delta)}",
-            f"⛽ Combustível: {fmt(stats.fuel)} / {fmt(stats.fuel_capacity)} a ${fmt(stats.fuel_price)} | comprado {fmt(counters['fuel_bought'])} libras (${fmt(counters['fuel_spent'])})",
+            f"⛽ Combustível: {fmt(stats.fuel)} / {fmt(stats.fuel_capacity)} a ${fmt(stats.fuel_price)}{fuel_disc} | comprado {fmt(counters['fuel_bought'])} libras (${fmt(counters['fuel_spent'])})",
             f"🌿 CO₂: {fmt(stats.co2)} / {fmt(stats.co2_capacity)} a ${fmt(stats.co2_price)} | comprado {fmt(counters['co2_bought'])} cotas (${fmt(counters['co2_spent'])})",
             f"✈️ Frota: {fmt(fleet_total)} aeronaves, {fmt(stats.inflight)} em voo, {fmt(stats.parked)} estacionadas, {fmt(stats.pending)} pendentes | decolagens: {counters['departures']}",
             f"🛫 Rotas criadas: {counters['routes']} | 🛒 Aeronaves encomendadas: {counters['aircraft']} | 🔧 Reparos: {counters['repairs']}, A-checks: {counters['checks']}",
@@ -1637,6 +1652,41 @@ class Bot:
         finally:
             self.close_popup()
 
+    def _read_market_discount(self, kind: str, panel_text: str) -> tuple[Optional[int], Optional[int], Optional[int]]:
+        """Read any active discount coupon badge (e.g. '-25%') and #sumCost from the market popup."""
+        badge_text = None
+        try:
+            discount_sel = self._sel(f"{kind}_discount")
+        except KeyError:
+            discount_sel = ""
+        if discount_sel:
+            badge_text = self._text(discount_sel, timeout=0)
+        badge_pct = parse_discount_pct(badge_text, strict_minus=False)
+        if badge_pct is None:
+            badge_pct = parse_discount_pct(panel_text, strict_minus=True)
+
+        sum_cost = None
+        amount_val = None
+        try:
+            sum_sel = self._sel(f"{kind}_sum_cost")
+        except KeyError:
+            sum_sel = ""
+        if sum_sel:
+            sum_cost = to_int(self._text(sum_sel, timeout=0))
+        if sum_cost is not None and badge_pct is None:
+            try:
+                amount_sel = self._sel(f"{kind}_amount")
+            except KeyError:
+                amount_sel = ""
+            if amount_sel:
+                amount_el = self._find(amount_sel, timeout=0)
+                get_attr = getattr(amount_el, "get_attribute", None)
+                if callable(get_attr):
+                    amount_val = to_int(get_attr("value"))
+            if not amount_val:
+                amount_val = 1000
+        return badge_pct, sum_cost, amount_val
+
     def _trade(self, kind: str, *, allow_purchase: bool = True) -> None:
         with self._stats_lock:
             setattr(self._stats, f"{kind}_quote", None)
@@ -1656,9 +1706,13 @@ class Bot:
         quote = observed_market_quote(price_text, timer_before, timer_after, started, finished)
         with self._stats_lock:
             setattr(self._stats, f"{kind}_quote", quote)
-        price = to_int(price_text)
-        if price is None:
-            price = first_int(_PRICE_RE, panel_text)
+        raw_price = to_int(price_text)
+        if raw_price is None:
+            raw_price = first_int(_PRICE_RE, panel_text)
+        badge_pct, sum_cost, amount_val = self._read_market_discount(kind, panel_text)
+        price, discount_pct = effective_market_price(
+            raw_price, badge_pct, sum_cost=sum_cost, amount=amount_val
+        )
         holding = to_int(self._text(self._sel(f"{kind}_holding"), timeout=2))
         free = to_int(self._text(self._sel(f"{kind}_free"), timeout=2))
         if holding is None:
@@ -1670,26 +1724,31 @@ class Bot:
             if free is None and holding is not None and capacity is not None:
                 free = capacity - holding
         change_in = timer_seconds(self._text(self._sel(f"{kind}_timer"), timeout=2))
-        self.update_stats(**{f"{kind}_price": price, kind: holding, f"{kind}_capacity": capacity})
+        self.update_stats(**{
+            f"{kind}_price": price,
+            f"{kind}_raw_price": raw_price,
+            f"{kind}_discount_pct": discount_pct,
+            kind: holding,
+            f"{kind}_capacity": capacity,
+        })
         self.note_event(change_in, f"a mudança do preço de {label}")
 
         if not allow_purchase:
             return
 
-        if price is None:
+        if raw_price is None or price is None:
             tlog.warning("Não consegui consultar o preço de %s.", label)
             return
 
         # --- price history: the popup embeds the last 10 prices (one per 30-minute window)
-        # The timer only shows whole seconds, so round to the nearest window boundary instead of flooring
-        # (flooring sometimes filed the whole series one window too early).
+        # Keep regular (undiscounted) market prices in PriceHistory so temporary coupons never skew percentiles.
         raw_start = time.time() - (PRICE_WINDOW_SECONDS - change_in) if change_in is not None else time.time()
         window_start = round(raw_start / PRICE_WINDOW_SECONDS) * PRICE_WINDOW_SECONDS if change_in is not None else raw_start
         series = chart_prices(self.driver.find_element(By.XPATH, self._sel("popup_content")).get_attribute("innerHTML"), kind)
         if series:
             self.history.add_series(kind, series, window_start)
         else:
-            self.history.add(kind, price, window_start)
+            self.history.add(kind, raw_price, window_start)
         self.history.save()
         self._update_price_record(kind, tlog)
 
@@ -1719,7 +1778,8 @@ class Bot:
         if storage and use:
             storage += f", para ~{holding / use:.1f} dias"
         timer = f" | preço muda em {change_in // 60:02d}:{change_in % 60:02d}" if change_in is not None else ""
-        tlog.info("Preço de %s: $%s (comprar a ≤ $%s)%s%s%s", label, fmt(price), fmt(buy_at), storage, timer, history_note)
+        discount_note = f" (cupom -{discount_pct}% sobre ${fmt(raw_price)})" if discount_pct else ""
+        tlog.info("Preço de %s: $%s%s (comprar a ≤ $%s)%s%s%s", label, fmt(price), discount_note, fmt(buy_at), storage, timer, history_note)
 
         # --- how much: fill up at a good price, otherwise only top up a dangerously low stock.
         # An exceptional price (lowest percentile of the history) buys everything the tank and the
@@ -1746,6 +1806,8 @@ class Bot:
             target = capacity * min_stock_pct // 100 - holding
             reason = f"estoque abaixo de {min_stock_pct}%"
             topping_up = True
+        if discount_pct:
+            reason = f"{reason}, cupom -{discount_pct}%"
         if target <= 0:
             tlog.info("O tanque de %s está cheio; nada a comprar.", label)
             return
@@ -1767,14 +1829,14 @@ class Bot:
             reserve = 0 if topping_up else self.config.get_int("settings", "cash_reserve", 0)
             spend_pct = 100 if excellent or topping_up else self.config.get_int("settings", "market_max_spend_pct", 100)
             spendable = max(0, money - reserve) * max(1, min(spend_pct, 100)) // 100
-            affordable = int(spendable * 1000 // price)  # prices are per 1,000 units
+            affordable = market_affordable_quantity(spendable, raw_price, discount_pct)
             if affordable < 1000:
                 if not self._bought_in_window(kind, window):
                     tlog.info("Não comprarei %s: os $%s disponíveis acima da reserva são insuficientes (%s).", label, fmt(max(0, money - reserve)), reason)
                 return
             target = min(target, affordable)
         quantity = target
-        cost = price * quantity // 1000
+        cost = market_purchase_cost(raw_price, quantity, discount_pct)
         icon = "🌿" if kind == "co2" else "⛽"
         if self.dry_run:
             tlog.info("[SIMULAÇÃO] Compraria %s %s a $%s (cerca de $%s, %s).", fmt(quantity), label, fmt(price), fmt(cost), reason)
@@ -1800,11 +1862,12 @@ class Bot:
         bought = self._state.setdefault("bought", {})  # running total, for the measured use per day
         bought[kind] = int(bought.get(kind, 0)) + quantity
         paid = self._state.setdefault("stock_price", {})  # average price of what is in the tank
+        unit_paid = round(cost * 1000 / quantity, 1) if quantity > 0 and cost > 0 else float(price)
         if holding:
-            paid[kind] = round((holding * self.stock_price(kind) + quantity * price) / (holding + quantity), 1)
+            paid[kind] = round((holding * self.stock_price(kind) + quantity * unit_paid) / (holding + quantity), 1)
             self.update_stats(**{kind: holding + quantity})
         else:
-            paid[kind] = price
+            paid[kind] = unit_paid
             if holding is not None:
                 self.update_stats(**{kind: quantity})
         self.spent(cost)

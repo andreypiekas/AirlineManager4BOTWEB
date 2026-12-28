@@ -4,8 +4,19 @@ from unittest.mock import Mock
 
 import pytest
 
-from market import buy_thresholds, observed_market_quote, percentile, recent_market_quotes
+from market import (
+    PriceHistory,
+    buy_thresholds,
+    effective_market_price,
+    market_affordable_quantity,
+    market_purchase_cost,
+    observed_market_quote,
+    parse_discount_pct,
+    percentile,
+    recent_market_quotes,
+)
 from bot import Bot, Stats
+from dashboard import _tank
 
 
 def test_observe_only_trade_never_reaches_purchase_logic():
@@ -122,3 +133,185 @@ def test_exceptional_is_always_strictly_below_the_buy_threshold():
 
 def test_without_fixed_price_the_history_alone_decides():
     assert buy_thresholds(0, 900, 800) == (900, 800)
+
+
+def test_parse_discount_pct_handles_badge_and_strict_panel_text():
+    assert parse_discount_pct("-25%") == 25
+    assert parse_discount_pct("  - 50 % ") == 50
+    assert parse_discount_pct("25%", strict_minus=False) == 25
+    assert parse_discount_pct("25% off", strict_minus=True) is None
+    assert parse_discount_pct("Total price $1,598 -25% Amount", strict_minus=True) == 25
+    assert parse_discount_pct("-0%") is None
+    assert parse_discount_pct("-100%") is None
+    assert parse_discount_pct(None) is None
+
+
+def test_effective_market_price_and_am4_coupon_math():
+    # Live AM4 fuel.php readings with -25% coupon at raw $2,130:
+    # 1,000 Lbs -> $1,598 | 2,000 Lbs -> $3,195 | 10,000 Lbs -> $15,975
+    assert effective_market_price(2130, 25) == (1598, 25)
+    assert effective_market_price(2130, None, sum_cost=1598, amount=1000) == (1598, 25)
+    assert effective_market_price(2130, None, sum_cost=2130, amount=1000) == (2130, 0)
+    assert effective_market_price(800, None) == (800, 0)
+
+    assert market_purchase_cost(2130, 1000, 25) == 1598
+    assert market_purchase_cost(2130, 2000, 25) == 3195
+    assert market_purchase_cost(2130, 10000, 25) == 15975
+    assert market_purchase_cost(800, 10000, 0) == 8000
+
+    assert market_affordable_quantity(15975, 2130, 25) == 10000
+    assert market_affordable_quantity(15975, 2130, 0) == 7500
+
+
+def _make_trade_bot(tmp_path, *, raw_price_text, discount_text=None, sum_cost_text=None,
+                    amount_value="1000", fuel_price_good=800, money=1_000_000,
+                    dry_run=True, panel_text="", quantity_buy=100_000, holding="1,000,000",
+                    free="500,000"):
+    bot = Bot.__new__(Bot)
+    bot._stats = Stats(money=money)
+    bot._stats_lock = Lock()
+    bot._state = {}
+    bot._dry_windows = {}
+    bot._stop = SimpleNamespace(wait=Mock())
+    bot.history = PriceHistory(tmp_path / "prices.json")
+    bot._sel = lambda key: key
+    amount_el = SimpleNamespace(get_attribute=lambda name: amount_value if name == "value" else None)
+    bot._find = lambda key, **kwargs: (
+        amount_el if key == "fuel_amount" else SimpleNamespace(text=panel_text)
+    )
+    texts = {
+        "fuel_price": raw_price_text,
+        "fuel_discount": discount_text,
+        "fuel_sum_cost": sum_cost_text,
+        "fuel_timer": "00:20:00",
+        "fuel_holding": holding,
+        "fuel_free": free,
+    }
+    bot._text = lambda key, **kwargs: texts.get(key)
+    bot.driver = SimpleNamespace(
+        find_element=lambda *args, **kwargs: SimpleNamespace(get_attribute=lambda name: "")
+    )
+    bot.note_event = Mock()
+    bot.notify = Mock()
+    bot._save_state = Mock()
+    settings = {
+        "fuel_price_good": fuel_price_good,
+        "fuel_quantity_buy": quantity_buy,
+        "history_days": 3,
+        "buy_percentile": 25,
+        "excellent_percentile": 10,
+        "min_stock_pct": 15,
+        "stock_days": 0,
+        "cash_reserve": 0,
+        "market_max_spend_pct": 100,
+        "co2_price_good": 180,
+    }
+    options = {"smart_buy": False, "dry_run": dry_run}
+    bot.config = SimpleNamespace(
+        get_int=lambda section, key, default=0: settings.get(key, default),
+        get_bool=lambda section, key, default=False: options.get(key, default),
+    )
+    return bot
+
+
+def test_trade_buys_fuel_when_coupon_brings_price_below_threshold_without_skewing_history(tmp_path):
+    bot = _make_trade_bot(
+        tmp_path,
+        raw_price_text="$ 1,000",
+        discount_text="-25%",
+        sum_cost_text="750",
+        fuel_price_good=800,
+    )
+    bot._trade("fuel", allow_purchase=True)
+
+    stats = bot.stats()
+    assert stats.fuel_price == 750
+    assert stats.fuel_raw_price == 1000
+    assert stats.fuel_discount_pct == 25
+    assert stats.fuel_quote is not None and stats.fuel_quote.price == 1000
+    # History keeps the undiscounted $1,000 market price so percentiles stay accurate after coupon expires.
+    assert [p for _, p in bot.history.series("fuel")] == [1000]
+    # Dry-run purchase triggered at effective $750 (cost $75,000 for 100,000 Lbs).
+    assert bot.notify.call_count == 1
+    msg = bot.notify.call_args.args[0]
+    assert "$750" in msg and "$75,000" in msg and "cupom -25%" in msg
+
+
+def test_trade_waits_when_discounted_price_is_still_above_threshold(tmp_path):
+    bot = _make_trade_bot(
+        tmp_path,
+        raw_price_text="$ 2,130",
+        discount_text="-25%",
+        sum_cost_text="1,598",
+        fuel_price_good=800,
+    )
+    bot._trade("fuel", allow_purchase=True)
+
+    stats = bot.stats()
+    assert stats.fuel_price == 1598
+    assert stats.fuel_raw_price == 2130
+    assert stats.fuel_discount_pct == 25
+    assert bot.notify.call_count == 0
+
+
+def test_trade_detects_coupon_via_sum_cost_fallback_when_badge_absent(tmp_path):
+    bot = _make_trade_bot(
+        tmp_path,
+        raw_price_text="$ 1,000",
+        discount_text=None,
+        sum_cost_text="750",
+        amount_value="1000",
+        fuel_price_good=800,
+    )
+    bot._trade("fuel", allow_purchase=True)
+
+    stats = bot.stats()
+    assert stats.fuel_price == 750
+    assert stats.fuel_raw_price == 1000
+    assert stats.fuel_discount_pct == 25
+    assert bot.notify.call_count == 1
+
+
+def test_trade_real_purchase_records_discounted_cost_and_stock_price(tmp_path, monkeypatch):
+    bot = _make_trade_bot(
+        tmp_path,
+        raw_price_text="$ 2,130",
+        discount_text="-25%",
+        sum_cost_text="1,598",
+        fuel_price_good=1600,
+        money=15_975,
+        dry_run=False,
+        quantity_buy=50_000,
+        holding="0",
+        free="500,000",
+    )
+    amount_input = Mock()
+    wait_mock = Mock()
+    wait_mock.until.return_value = amount_input
+    monkeypatch.setattr("bot.WebDriverWait", lambda *args, **kwargs: wait_mock)
+    bot.read_money = Mock(return_value=15_975)
+    bot.pause = Mock()
+    bot._click = Mock()
+    bot.confirm_purchase = Mock(return_value=True)
+    bot.spent = Mock()
+    bot.count = Mock()
+
+    bot._trade("fuel", allow_purchase=True)
+
+    amount_input.send_keys.assert_called_once_with("10000")
+    bot._click.assert_called_once_with("fuel_buy")
+    assert bot.confirm_purchase.call_args.args[:2] == (15_975, 15_975)
+    bot.spent.assert_called_once_with(15_975)
+    assert bot._state["stock_price"]["fuel"] == 1597.5
+    assert bot.stats().fuel == 10_000
+
+
+def test_dashboard_tank_includes_discount_metadata_only_when_active():
+    with_coupon = _tank(5_000_000, 10_000_000, 1598, 800, [410, 1000], discount_pct=25, raw_price=2130)
+    assert with_coupon["price"] == 1598
+    assert with_coupon["discount_pct"] == 25
+    assert with_coupon["raw_price"] == 2130
+
+    without_coupon = _tank(5_000_000, 10_000_000, 800, 800, [410, 1000])
+    assert without_coupon["discount_pct"] is None
+    assert without_coupon["raw_price"] is None

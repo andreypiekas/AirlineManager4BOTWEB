@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-28 — Suporte a Cupom de Desconto de Combustível (`fuel.php`)
+
+- **Inspeção ao vivo (`fuel.php`, somente leitura com cupom `-25%` ativo):** confirmado que o jogo aplica o cupom automaticamente no `Purchase`, mostrando o preço bruto em `Current price` (`<b>$ 2,130</b>`), o selo `.pack-discount > .discount-star` (`-25%`) e o valor efetivo com desconto em `#sumCost` (`$1,598` para `1.000 Lbs`, `$15,975` para `10.000 Lbs`).
+- **Implementação (`config/defaults.ini`, `src/market.py`, `src/bot.py`, `src/dashboard.py`, `assets/web/index.html`):**
+  - Seletores `fuel_discount`, `fuel_sum_cost`, `co2_discount` e `co2_sum_cost` lidos sem espera (`timeout=0`), com fallback pelo `#sumCost` vs. `#amountInput`.
+  - Decisão de compra (`effective_price <= buy_at` / `excellent_at`), quantidade comprável (`market_affordable_quantity`), custo estimado/confirmado (`market_purchase_cost`), preço médio em tanque (`stock_price`), logs, Telegram e card da Visão Geral (`(-XX% · bruto)`) agora consideram o cupom ativo; `PriceHistory` (`prices.json`) e `MarketQuote` preservam o preço bruto para não distorcer percentis históricos ou ROI de longo prazo.
+- Validado com `tests/test_market.py` + `test_translation_coverage.py` + `test_parked_route_quote.py` + `test_melhorias_120.py` (**83/83 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+
 ## 2026-12-26 — Filtro de Demanda Pré-Despacho (`dispatch_profitability.py`) + Reformulação Visual das 6 Telas
 
 - **Filtro de demanda pré-despacho (`src/dispatch_profitability.py`, `src/bot.py`, `src/selective_depart.py`, `src/settings_schema.py`, `config/defaults.ini`, `src/help_texts.py`, `src/web.py`):** novas configurações opt-in `options.skip_unprofitable_departures = off` e `settings.min_dispatch_profit_usd = 0`. Antes do despacho, analisa em paralelo via `fleet_details.php` a demanda restante hoje, assentos e tarifas de cada aeronave pousada, comparando receita esperada vs. combustível + CO₂; retém automaticamente voos sem lucro (comutando para `selective_dispatch` com `extra_blocked`) e persiste a auditoria em `dispatch_profitability.json`.

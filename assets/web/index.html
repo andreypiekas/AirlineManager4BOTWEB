@@ -1819,7 +1819,12 @@ function renderStatus(s) {
   for (const [kind, id] of [["fuel", "Fuel"], ["co2", "Co2"]]) {
     const t = s[kind];
     $("k" + id).textContent = pct(t.pct);
-    setText("k" + id + "Sub", [t.price != null ? money(t.price) : null, t.buy_at != null ? tr("compra ≤ {x}", money(t.buy_at)) : null,
+    const priceLabel = t.price != null
+      ? (t.discount_pct > 0 && t.raw_price != null
+        ? `${money(t.price)} (-${t.discount_pct}% · ${money(t.raw_price)})`
+        : money(t.price))
+      : null;
+    setText("k" + id + "Sub", [priceLabel, t.buy_at != null ? tr("compra ≤ {x}", money(t.buy_at)) : null,
                                t.record != null ? tr("menor preço {x}", money(t.record)) : null].filter(Boolean).join(" · "));
     setBar("b" + id, t.pct);
   }
