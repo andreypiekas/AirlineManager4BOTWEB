@@ -110,6 +110,91 @@ _ANSWER_JS = ("var e = document.getElementById(arguments[0]); if (!e) { return n
               "var bad = shown('.alert-danger'); return {refused: bad ? bad.textContent : null, ok: !!shown('.alert-success')};")
 
 
+def _read_bulk_depart_state(bot) -> Optional[dict]:
+    """Read live landed/inflight counts from the game DOM, or None when unavailable."""
+    js_fn = getattr(bot, "js", None)
+    if not callable(js_fn):
+        return None
+    try:
+        raw = js_fn(
+            "const landed = document.querySelectorAll(\"#landedList > div[id^='flightStatus']\").length;"
+            "const inflight = document.querySelectorAll('#inflightList .countdown_amount').length;"
+            "const parse = el => { if (!el) return null; const m = String(el.textContent || '').match(/\\d+/); return m ? Number(m[0]) : null; };"
+            "return {landed, inflight, popup_count: parse(document.getElementById('maxDepartFleetList')), "
+            "sidebar_count: parse(document.getElementById('listDepartAmount'))};"
+        )
+    except WebDriverException:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    landed = raw.get("landed")
+    inflight = raw.get("inflight")
+    if not isinstance(landed, int) or not isinstance(inflight, int):
+        return None
+    return {
+        "landed": max(0, landed),
+        "inflight": max(0, inflight),
+        "popup_count": raw.get("popup_count") if isinstance(raw.get("popup_count"), int) else None,
+        "sidebar_count": raw.get("sidebar_count") if isinstance(raw.get("sidebar_count"), int) else None,
+    }
+
+
+def _is_depart_button_ready(button) -> bool:
+    if button is None:
+        return False
+    try:
+        return (
+            bool(button.is_displayed())
+            and bool(button.is_enabled())
+            and "not-active" not in (button.get_attribute("class") or "")
+        )
+    except WebDriverException:
+        return False
+
+
+def _find_sidebar_depart_button(bot):
+    try:
+        xpath = bot._sel("depart_all_sidebar")
+    except KeyError:
+        xpath = "//*[@id='listDepartAll']//button"
+    btn = bot._find(xpath, timeout=1)
+    return btn if _is_depart_button_ready(btn) else None
+
+
+def _click_bulk_depart_batch(bot, button, state_before: Optional[dict]) -> tuple[Optional[dict], int]:
+    """Click a native bulk depart button and wait briefly for landed/inflight DOM progress."""
+    bot.click_element(button)
+    if state_before is None:
+        bot._stop.wait(2)
+        return None, 0
+    before_landed = state_before["landed"]
+    before_inflight = state_before["inflight"]
+    deadline = time.time() + 6.0
+    progressed = False
+    latest = state_before
+    while time.time() < deadline and not getattr(bot, "stopping", False):
+        bot._stop.wait(0.5)
+        cur = _read_bulk_depart_state(bot)
+        if cur is None:
+            continue
+        latest = cur
+        if cur["landed"] < before_landed or cur["inflight"] > before_inflight:
+            progressed = True
+            break
+    if progressed and not getattr(bot, "stopping", False):
+        # Allow AM4's Ajax callback to finish updating all rows in #landedList / #routesContainer.
+        bot._stop.wait(1.0)
+        settled = _read_bulk_depart_state(bot)
+        if settled is not None:
+            latest = settled
+    departed = max(
+        0,
+        before_landed - latest["landed"],
+        latest["inflight"] - before_inflight,
+    )
+    return latest, departed
+
+
 def _mask_email(email: str) -> str:
     """'pilot@example.com' -> 'pi***@example.com' so the log file never holds the full account name."""
     name, _, domain = email.partition("@")
@@ -896,10 +981,22 @@ class Bot:
                 "mode": "desativado",
                 "simulation": self.dry_run,
             }), "registrar status de decolagem")
+        counters_before_market = dict(getattr(self, "_state", {}).get("counters", {})) if isinstance(getattr(self, "_state", None), dict) else {}
         if (opt("autobuy_fuel") or opt("autobuy_co2")
                 or (opt("collect_market_observations")
                     and self.config.get_bool("investment", "planning_enabled"))):
             self._guard(self._check_market, "verificar o mercado de combustível / CO₂")
+        counters_after_market = dict(getattr(self, "_state", {}).get("counters", {})) if isinstance(getattr(self, "_state", None), dict) else {}
+        refueled = (
+            int(counters_after_market.get("fuel_bought", 0)) > int(counters_before_market.get("fuel_bought", 0))
+            or int(counters_after_market.get("co2_bought", 0)) > int(counters_before_market.get("co2_bought", 0))
+        )
+        if opt("auto_depart") and not self.dry_run and refueled and getattr(self, "_last_depart_remaining_landed", 0) > 0:
+            log_flights.info(
+                "Estoque reabastecido com %d aeronave(s) ainda pousadas; enviando nova rodada de decolagem.",
+                int(self._last_depart_remaining_landed),
+            )
+            self._guard(self._depart_all, "decolar aeronaves após reabastecimento")
         if opt("auto_checklist"):
             self._guard(lambda: check_checklist(self), "verificar a lista de tarefas")
         # Throttle heavy Selenium background research collectors to at most once every 10 min
@@ -1475,6 +1572,7 @@ class Bot:
             log_flights.info("%d aeronaves em voo; próximo pouso em %s.", len(texts), fmt_duration(min(remaining)))
 
     def _depart_all(self) -> None:
+        self._last_depart_remaining_landed = 0
         registry = RouteRegistry()
         if audit_active(self):
             log_flights.warning(
@@ -1572,7 +1670,10 @@ class Bot:
                         duplicates,
                     )
                 try:
-                    selective_dispatch(self, registry, extra_blocked=profit_blocked or None)
+                    if profit_blocked:
+                        selective_dispatch(self, registry, extra_blocked=profit_blocked)
+                    else:
+                        selective_dispatch(self, registry)
                 finally:
                     self.close_popup()
             else:
@@ -1591,38 +1692,138 @@ class Bot:
                 })
                 self.close_popup()
             return
+
+        # AM4 caps each native bulk-depart click to one batch (e.g. up to 10-20 aircraft
+        # or the active Routes page). Loop safely while landed count strictly decreases,
+        # falling back to the sidebar Depart-all button (#listDepartAll) if #departAll
+        # stops progressing while landed aircraft remain.
+        max_batches = 25
+        initial_state = _read_bulk_depart_state(self)
+        last_state = initial_state
         button = self._find(self._sel("depart_all"), timeout=5)
+        button_ready = _is_depart_button_ready(button)
+        sidebar_btn = None
+        if not button_ready and initial_state is not None and initial_state["landed"] > 0:
+            sidebar_btn = _find_sidebar_depart_button(self)
+
         dispatch_status = "sem_aeronaves_prontas"
-        if button is None:
-            log_flights.info("Diagnóstico de decolagem: nenhuma aeronave pronta (botão geral ausente).")
-        elif not button.is_displayed() or not button.is_enabled() or "not-active" in (button.get_attribute("class") or ""):
-            log_flights.info("Diagnóstico de decolagem: nenhuma decolagem disponível (botão geral inativo).")
+        batches_sent = 0
+        total_departed = 0
+        used_sidebar_fallback = False
+
+        if not button_ready and sidebar_btn is None:
+            if button is None:
+                log_flights.info("Diagnóstico de decolagem: nenhuma aeronave pronta (botão geral ausente).")
+            else:
+                log_flights.info("Diagnóstico de decolagem: nenhuma decolagem disponível (botão geral inativo).")
+            if initial_state is not None:
+                self._last_depart_remaining_landed = initial_state["landed"]
         elif self.dry_run:
             dispatch_status = "simulacao_geral"
             log_flights.info("Diagnóstico de decolagem: [SIMULAÇÃO] botão geral disponível; nenhuma ordem enviada.")
         else:
-            self.pause()
-            # Re-read the flag immediately before triggering the irreversible action.
-            if self.dry_run:
-                log_flights.info("[SIMULAÇÃO] Decolagem cancelada; o modo simulação está ativo.")
-                self.close_popup()
-                return
-            self.click_element(button)
-            dispatch_status = "comando_geral_enviado_sem_confirmacao_individual"
-            log_flights.info(
-                "Diagnóstico de decolagem: comando geral enviado; "
-                "quantidade e confirmação individual de voos ainda não verificadas."
-            )
-            self.count("departures")
+            active_btn = button if button_ready else sidebar_btn
+            if not button_ready and sidebar_btn is not None:
+                used_sidebar_fallback = True
+            while active_btn is not None and batches_sent < max_batches and not getattr(self, "stopping", False):
+                self.pause()
+                # Re-read the flag immediately before triggering the irreversible action.
+                if self.dry_run:
+                    log_flights.info("[SIMULAÇÃO] Decolagem cancelada; o modo simulação está ativo.")
+                    self.close_popup()
+                    return
+                state_after, batch_departed = _click_bulk_depart_batch(self, active_btn, last_state)
+                batches_sent += 1
+                total_departed += batch_departed
+                self.count("departures")
+                last_state = state_after
+                if state_after is None:
+                    # No live DOM state available (e.g. unit-test stubs): single legacy click.
+                    break
+                remaining = state_after["landed"]
+                self._last_depart_remaining_landed = remaining
+                if remaining <= 0:
+                    break
+                if batch_departed <= 0:
+                    if not used_sidebar_fallback:
+                        alt = _find_sidebar_depart_button(self)
+                        if alt is not None:
+                            used_sidebar_fallback = True
+                            log_flights.info(
+                                "Diagnóstico de decolagem: %d aeronave(s) ainda pousadas após #departAll; "
+                                "tentando botão geral da barra lateral.",
+                                remaining,
+                            )
+                            active_btn = alt
+                            continue
+                    log_flights.warning(
+                        "Diagnóstico de decolagem: %d aeronave(s) permanecem pousadas sem avanço após "
+                        "%d lote(s) (possível falta de combustível, CO₂, manutenção ou retenção do jogo).",
+                        remaining, batches_sent,
+                    )
+                    break
+                log_flights.info(
+                    "Diagnóstico de decolagem: lote %d enviado (%d decolaram; %d ainda pousadas) — "
+                    "carregando próximo lote.",
+                    batches_sent, batch_departed, remaining,
+                )
+                # Refresh the Routes list so AM4 repopulates #departAll with the next ready batch.
+                ajax_fn = getattr(self, "ajax", None)
+                if not used_sidebar_fallback and callable(ajax_fn):
+                    try:
+                        ajax_fn("routes.php", "routeAction", timeout=10)
+                    except (TimeoutException, WebDriverException):
+                        pass
+                next_btn = None
+                if not used_sidebar_fallback:
+                    cand = self._find(self._sel("depart_all"), timeout=3)
+                    if _is_depart_button_ready(cand):
+                        next_btn = cand
+                if next_btn is None:
+                    alt = _find_sidebar_depart_button(self)
+                    if alt is not None:
+                        used_sidebar_fallback = True
+                        next_btn = alt
+                active_btn = next_btn
+
+            remaining_final = last_state["landed"] if last_state is not None else None
+            if last_state is None:
+                dispatch_status = "comando_geral_enviado_sem_confirmacao_individual"
+                log_flights.info(
+                    "Diagnóstico de decolagem: comando geral enviado; "
+                    "quantidade e confirmação individual de voos ainda não verificadas."
+                )
+            else:
+                self._last_depart_remaining_landed = remaining_final or 0
+                dispatch_status = (
+                    "decolagem_geral_concluida" if remaining_final == 0
+                    else "decolagem_geral_parcial"
+                )
+                log_flights.info(
+                    "Diagnóstico de decolagem: comando geral enviado em %d lote(s) "
+                    "(%d aeronaves decolaram; %d permanecem pousadas).",
+                    batches_sent, total_departed, remaining_final,
+                )
             if self.config.get_bool("options", "telegram_departures"):
-                self.notify("✈️ Comando geral de decolagem enviado. Confirmação individual pendente.", silent=True, category="departures")
-            self._stop.wait(2)
-        registry.record_dispatch_summary({
+                if last_state is None:
+                    self.notify("✈️ Comando geral de decolagem enviado. Confirmação individual pendente.", silent=True, category="departures")
+                else:
+                    self.notify(
+                        f"✈️ Decolagem geral concluída em {batches_sent} lote(s): {total_departed} aeronave(s) decolaram"
+                        + (f" ({remaining_final} ainda pousadas)." if remaining_final else "."),
+                        silent=True, category="departures",
+                    )
+        summary_payload = {
             "status": dispatch_status,
             "mode": "geral",
             "duplicates_known": duplicates,
             "simulation": self.dry_run,
-        })
+        }
+        if last_state is not None:
+            summary_payload["departed"] = total_departed
+            summary_payload["batches"] = batches_sent
+            summary_payload["remaining_landed"] = last_state["landed"]
+        registry.record_dispatch_summary(summary_payload)
         self.close_popup()
 
     def _check_market(self, *, observation_only: bool = False) -> None:

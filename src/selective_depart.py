@@ -252,7 +252,7 @@ def selective_dispatch(
     bot,
     registry: RouteRegistry,
     *,
-    limit: int = 20,
+    limit: int = 100,
     extra_blocked: dict[str, str] | None = None,
 ) -> dict:
     """Execute verified per-aircraft native controls, never the Depart All button.

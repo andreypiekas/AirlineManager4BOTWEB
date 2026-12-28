@@ -1,0 +1,218 @@
+"""Regression tests for multi-batch bulk departures, sidebar fallback, post-refuel retry, and paginated selective dispatch."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from bot import Bot
+from route_registry import RouteRegistry, endpoint
+from routes_list_depart import route_list_dispatch
+from selective_depart import plan_dispatch
+from test_routes_list_depart import native_row
+
+
+class _Btn:
+    def __init__(self, kind: str, *, ready: bool = True):
+        self.kind = kind
+        self.ready = ready
+
+    def is_displayed(self):
+        return self.ready
+
+    def is_enabled(self):
+        return self.ready
+
+    def get_attribute(self, key):
+        return "" if self.ready else "not-active"
+
+
+class _BatchBot:
+    dry_run = False
+    stopping = False
+
+    def __init__(self, *, landed: int, inflight: int = 100, popup_batch: int = 20,
+                 sidebar_batch: int = 20, popup_ready: bool = True, sidebar_ready: bool = True):
+        self.landed = landed
+        self.inflight = inflight
+        self.popup_batch = popup_batch
+        self.sidebar_batch = sidebar_batch
+        self.popup_ready = popup_ready
+        self.sidebar_ready = sidebar_ready
+        self.clicks: list[str] = []
+        self.ajax_calls: list[str] = []
+        self.closed = 0
+        self.depart_counts = 0
+        self._stop = SimpleNamespace(wait=lambda _sec: None)
+        self.config = SimpleNamespace(
+            get_bool=lambda section, key, default=False: {
+                "allow_duplicate_routes": False,
+                "auto_route": True,
+                "block_duplicate_departures": True,
+                "selective_depart": True,
+                "skip_unprofitable_departures": False,
+                "telegram_departures": False,
+            }.get(key, default)
+        )
+
+    def open_popup(self, *args):
+        pass
+
+    def close_popup(self):
+        self.closed += 1
+
+    def _sel(self, key):
+        return key
+
+    def _find(self, key, timeout=5):
+        if key == "depart_all":
+            return _Btn("popup", ready=self.popup_ready and self.landed > 0)
+        if key == "depart_all_sidebar":
+            return _Btn("sidebar", ready=self.sidebar_ready and self.landed > 0)
+        return None
+
+    def js(self, script, *args):
+        return {
+            "landed": self.landed,
+            "inflight": self.inflight,
+            "popup_count": self.landed,
+            "sidebar_count": self.landed,
+        }
+
+    def ajax(self, url, target, timeout=10):
+        self.ajax_calls.append(url)
+
+    def pause(self, *args):
+        pass
+
+    def click_element(self, button):
+        self.clicks.append(button.kind)
+        batch = self.popup_batch if button.kind == "popup" else self.sidebar_batch
+        moved = min(self.landed, max(0, batch))
+        self.landed -= moved
+        self.inflight += moved
+
+    def count(self, name):
+        if name == "departures":
+            self.depart_counts += 1
+
+
+def test_depart_all_loops_until_all_landed_batches_depart(tmp_path, monkeypatch):
+    import bot as module
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    monkeypatch.setattr(module, "RouteRegistry", lambda: reg)
+    fake = _BatchBot(landed=45, inflight=200, popup_batch=20)
+
+    Bot._depart_all(fake)
+
+    assert fake.clicks == ["popup", "popup", "popup"]
+    assert fake.ajax_calls == ["routes.php", "routes.php"]
+    assert fake.landed == 0
+    assert fake.inflight == 245
+    assert fake._last_depart_remaining_landed == 0
+    summary = reg.snapshot()["last_dispatch"]
+    assert summary["status"] == "decolagem_geral_concluida"
+    assert summary["departed"] == 45
+
+
+def test_depart_all_falls_back_to_sidebar_when_popup_makes_no_progress(tmp_path, monkeypatch):
+    import bot as module
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    monkeypatch.setattr(module, "RouteRegistry", lambda: reg)
+    fake = _BatchBot(landed=30, inflight=200, popup_batch=0, sidebar_batch=20)
+
+    Bot._depart_all(fake)
+
+    assert fake.clicks == ["popup", "sidebar", "sidebar"]
+    assert fake.landed == 0
+    assert fake.inflight == 230
+    summary = reg.snapshot()["last_dispatch"]
+    assert summary["status"] == "decolagem_geral_concluida"
+    assert summary["departed"] == 30
+
+
+def test_depart_all_stops_cleanly_without_looping_when_fuel_blocks_all_batches(tmp_path, monkeypatch):
+    import bot as module
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    monkeypatch.setattr(module, "RouteRegistry", lambda: reg)
+    fake = _BatchBot(landed=15, inflight=200, popup_batch=0, sidebar_batch=0)
+
+    Bot._depart_all(fake)
+
+    # One popup attempt + one sidebar fallback attempt, then stops cleanly.
+    assert fake.clicks == ["popup", "sidebar"]
+    assert fake.landed == 15
+    assert fake._last_depart_remaining_landed == 15
+    summary = reg.snapshot()["last_dispatch"]
+    assert summary["status"] == "decolagem_geral_parcial"
+    assert summary["departed"] == 0
+
+
+def test_route_list_dispatch_paginates_to_second_page_for_remaining_eligible_planes(tmp_path):
+    reg = RouteRegistry(tmp_path / "routes.json")
+    a, b, c, d = [endpoint(code=code) for code in ("DAC", "OSL", "LAX", "PBM")]
+    reg.record("101", "PP-A", "A320", a, b, source="game")
+    reg.record("103", "PP-C", "A320", c, d, source="game")
+
+    class PaginatedGame:
+        stopping = False
+        dry_run = False
+
+        def __init__(self):
+            self.page = 0
+            self.pages = [
+                [native_row("101", "890")],
+                [native_row("103", "892")],
+            ]
+            self.landed = {"101", "103"}
+            self.inflight = set()
+            self.clicked = []
+            self.ajax_urls = []
+            self.driver = self
+
+        def ajax(self, url, target, timeout=12):
+            self.ajax_urls.append(url)
+            if "start=20" in url:
+                self.page = 1
+
+        def js(self, script, *args):
+            if "pagination" in script and "routes.php?start=" in script:
+                return "routes.php?start=20&sort=" if self.page == 0 else None
+            if 'const elements = [document.getElementById("runme")' in script:
+                return {"fingerprint": "0:abcd", "reason": "nao_informado"}
+            if "data-am4-safe-route-depart" in script:
+                return True
+            if "routeMainList" in script and "routesContainer" in script:
+                return self.pages[self.page]
+            if "#landedList [id^='flightStatus']" in script:
+                return [{"id": i, "native_actions": []} for i in sorted(self.landed)]
+            raise AssertionError(f"unexpected JS: {script[:80]}")
+
+        def execute_script(self, script, aircraft_id=None):
+            if 'const elements = [document.getElementById("runme")' in script:
+                return {"fingerprint": "0:abcd", "reason": "nao_informado"}
+            return aircraft_id in self.inflight
+
+        def find_element(self, by, locator):
+            game = self
+            row = [r for r in game.pages[game.page] if r["route_id"] in locator][0]
+
+            class Btn:
+                def click(self):
+                    game.clicked.append((row["aircraft_id"], row["route_id"]))
+                    game.landed.remove(row["aircraft_id"])
+                    game.inflight.add(row["aircraft_id"])
+
+            return Btn()
+
+        def count(self, name):
+            assert name == "departures"
+
+    game = PaginatedGame()
+    approved = [d for d in plan_dispatch(["101", "103"], reg.snapshot()) if d.approved]
+    result = route_list_dispatch(game, reg, approved)
+    assert result["departed"] == 2
+    assert result["status"] == "decolagens_confirmadas"
+    assert game.ajax_urls == ["routes.php?start=20&sort="]
+    assert game.clicked == [("101", "890"), ("103", "892")]

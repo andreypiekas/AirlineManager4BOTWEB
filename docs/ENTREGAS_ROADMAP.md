@@ -1,5 +1,14 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-28 — Decolagem Geral em Múltiplos Lotes (`#departAll` + `#listDepartAll`), Reenvio Pós-Reabastecimento e Seletivo Paginado
+
+- **Diagnóstico ao vivo:** logs do Raspberry Pi mostraram que, com 266 aeronaves e tanque cheio (`29,47M Lbs`), cada clique único em `#departAll` queimava apenas ~`0,9M–1,5M Lbs` (~4–10 aeronaves), deixando a frota em voo cair de `251` para `147`. A inspeção somente leitura em `routes_main.php` confirmou o limite por lote/página em `#departAll` e o botão global da barra lateral `#listDepartAll` (`route_depart.php?mode=all&ids=x`).
+- **Implementação (`config/defaults.ini`, `src/bot.py`, `src/selective_depart.py`, `src/routes_list_depart.py`, `tests/test_multi_batch_depart.py`):**
+  - `_depart_all()` agora monitora `#landedList` e `#inflightList` a cada lote, repete até 25 lotes enquanto houver avanço real (recarregando `routes.php` entre lotes), faz fallback seguro para `#listDepartAll` quando `#departAll` deixa de avançar com aviões pousados, e para imediatamente se não houver progresso (combustível/CO₂/manutenção).
+  - `_cycle()` dispara nova rodada imediata de `_depart_all()` no mesmo ciclo se aeronaves permaneceram pousadas e `_check_market()` acabou de comprar combustível/CO₂.
+  - `selective_dispatch()` e `route_list_dispatch()` agora aceitam até `100` aeronaves por padrão e paginam `Next` (`routes.php?start=...`) quando há aeronaves aprovadas além da página 1.
+- Validado com `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/mercado/automação (**77/77 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+
 ## 2026-12-28 — Suporte a Cupom de Desconto de Combustível (`fuel.php`)
 
 - **Inspeção ao vivo (`fuel.php`, somente leitura com cupom `-25%` ativo):** confirmado que o jogo aplica o cupom automaticamente no `Purchase`, mostrando o preço bruto em `Current price` (`<b>$ 2,130</b>`), o selo `.pack-discount > .discount-star` (`-25%`) e o valor efetivo com desconto em `#sumCost` (`$1,598` para `1.000 Lbs`, `$15,975` para `10.000 Lbs`).

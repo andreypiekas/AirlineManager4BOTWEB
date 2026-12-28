@@ -242,168 +242,216 @@ def collect_route_rows(bot) -> list[dict]:
     return rows if isinstance(rows, list) else []
 
 
-def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 20) -> dict:
-    """Click verified Fleet row controls; confirm each flight before the next."""
+_NEXT_ROUTES_PAGE_JS = r"""
+const links = Array.from(document.querySelectorAll('#routeAction .pagination a[onclick*="routes.php?start="]'));
+const next = links.find(a => {
+  const txt = (a.textContent || '').trim().toLowerCase();
+  const li = a.closest('li');
+  if (li && (li.classList.contains('not-active') || li.classList.contains('disabled'))) return false;
+  return txt === 'next' || txt === 'próxima' || txt === 'siguiente' || txt === '»' || txt === '>';
+});
+if (!next) return null;
+const m = String(next.getAttribute('onclick') || '').match(/routes\.php\?[^'"\\]+/i);
+return m ? m[0] : null;
+"""
+
+
+def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> dict:
+    """Click verified Fleet row controls across paginated Routes pages; confirm each flight before the next."""
     from selective_depart import collect_dispatch_rows, plan_dispatch
 
     result = {"status": "controle_individual_nao_disponivel", "departed": 0,
               "native_individual": 0, "not_supported": 0, "rejected": 0}
     if not eligible:
         return result
-    try:
-        rows = collect_route_rows(bot)
-    except WebDriverException:
-        result["not_supported"] = len(eligible)
-        return result
-    matching_rows: dict[str, list[dict]] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        matching_rows.setdefault(str(row.get("aircraft_id") or ""), []).append(row)
-    log.info(
-        "Fleet: mapeadas %d rotas da página atual com vínculo aeronave→rota→botão.",
-        len(rows),
-    )
+    target_decisions = list(eligible[:max(0, int(limit))])
+    pending = {str(d.aircraft_id): d for d in target_decisions}
+    handled_ids: set[str] = set()
+    visited_pages: set[str] = set()
+    max_pages = 20
+    aborted = False
 
-    for decision in eligible[:max(0, int(limit))]:
-        if bot.dry_run or bot.stopping:
+    for page_idx in range(max_pages):
+        if not pending or aborted or bot.dry_run or bot.stopping:
             break
-        aircraft_id = str(decision.aircraft_id)
-        # The same aircraft appearing in more than one route row is ambiguous.
-        candidates = matching_rows.get(aircraft_id, [])
-        if len(candidates) != 1:
-            result["not_supported"] += 1
-            continue
-        row = native_route_button(aircraft_id, candidates[0])
-        if not row:
-            result["not_supported"] += 1
-            log.info(
-                "Fleet: %s está na página, mas o botão de sua rota não "
-                "corresponde ao contrato individual do jogo.",
-                decision.registration,
-            )
-            continue
-
-        # Re-read the game's live landing state and the current duplicate
-        # policy before any native click. No stale or blocked route may depart.
-        ready = {str(item.get("id")) for item in collect_dispatch_rows(bot)}
-        fresh = plan_dispatch(
-            [aircraft_id], registry.snapshot(allow_duplicates=False)
-        )
-        if aircraft_id not in ready or len(fresh) != 1 or not fresh[0].approved:
-            log.info(
-                "Fleet: %s não está mais pousada ou aprovada; sem despacho.",
-                decision.registration,
-            )
-            continue
-
-        # The live route row could have changed since the first read.
-        latest = [
-            item for item in collect_route_rows(bot)
-            if str(item.get("aircraft_id") or "") == aircraft_id
-        ]
-        if len(latest) != 1 or not native_route_button(aircraft_id, latest[0]):
-            log.warning(
-                "Fleet: vínculo aeronave/rota mudou para %s; sem despacho.",
-                decision.registration,
-            )
-            continue
-        if (latest[0]["route_id"] != row["route_id"]
-                or latest[0]["action"] != row["action"]):
-            log.warning(
-                "Fleet: rota de %s mudou desde a leitura anterior; sem despacho.",
-                decision.registration,
-            )
-            continue
-        if not bot.js(
-            _MARK_ROUTE_JS, aircraft_id, row["route_id"], row["action"]
-        ):
-            log.warning(
-                "Fleet: comando nativo da rota %s mudou; sem despacho.",
-                decision.registration,
-            )
-            continue
-
-        # Final authorization. The native game route button carries a ROUTE ID.
-        ready = {str(item.get("id")) for item in collect_dispatch_rows(bot)}
-        fresh = plan_dispatch(
-            [aircraft_id], registry.snapshot(allow_duplicates=False)
-        )
-        if aircraft_id not in ready or len(fresh) != 1 or not fresh[0].approved:
-            continue
-        result["native_individual"] += 1
-        reply_hint, reply_observer = _reply_observer(bot)
         try:
-            control = bot.driver.find_element(
-                By.CSS_SELECTOR,
-                f'#routeAction #routeMainList{row["route_id"]} '
-                f'[data-am4-safe-route-depart="{aircraft_id}"]',
-            )
-            if bot.dry_run or bot.stopping:
-                break
-            control.click()
-        except WebDriverException as exc:
-            result["status"] = "clique_individual_resultado_incerto"
-            log.warning(
-                "Fleet: clique de %s na rota %s incerto (%s); interrompendo.",
-                decision.registration, row["route_id"], type(exc).__name__,
-            )
+            rows = collect_route_rows(bot)
+        except WebDriverException:
+            if page_idx == 0:
+                result["not_supported"] = len(pending)
             break
-        confirmed = _confirm_inflight(
-            bot, aircraft_id, on_poll=reply_observer
+        matching_rows: dict[str, list[dict]] = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            matching_rows.setdefault(str(row.get("aircraft_id") or ""), []).append(row)
+        log.info(
+            "Fleet: mapeadas %d rotas da página %d com vínculo aeronave→rota→botão.",
+            len(rows), page_idx + 1,
         )
-        if not confirmed:
-            # _confirm_inflight has already refreshed the game's Routes UI.
-            # If the same route and an active Depart control reappear for a
-            # still-landed aircraft, the command was not accepted. Skip this
-            # plane for the rest of THIS cycle; other approved planes may fly.
-            status = reconcile_failed_confirmation(
-                bot, aircraft_id, row["route_id"]
-            )
-            if status.get("inflight") is True:
-                confirmed = True  # late confirmation after the UI refresh
-            elif (
-                status.get("inflight") is False
-                and status.get("landed") is True
-                and status.get("same_route") is True
-                and status.get("button_ready") is True
-            ):
-                result["rejected"] += 1
-                if result["departed"] == 0:
-                    result["status"] = "comandos_recusados_no_jogo"
-                else:
-                    result["status"] = "decolagens_parciais_com_recusas"
-                log.warning(
-                    "Fleet: %s (rota %s) CONTINUA POUSADA após atualização "
-                    "do jogo; comando individual não foi efetivado "
-                    "(resposta: %s). Sem repetição; verificando outras "
-                    "aeronaves aprovadas.",
-                    decision.registration, row["route_id"],
-                    (
-                        reply_hint["reason"] if reply_hint["reason"] != "nao_informado"
-                        else status.get("response_reason", "nao_informado")
-                    ),
+
+        for decision in list(pending.values()):
+            if bot.dry_run or bot.stopping:
+                aborted = True
+                break
+            aircraft_id = str(decision.aircraft_id)
+            candidates = matching_rows.get(aircraft_id, [])
+            if len(candidates) == 0:
+                continue  # May appear on a subsequent Routes page.
+            pending.pop(aircraft_id, None)
+            handled_ids.add(aircraft_id)
+            if len(candidates) > 1:
+                result["not_supported"] += 1
+                continue
+            row = native_route_button(aircraft_id, candidates[0])
+            if not row:
+                result["not_supported"] += 1
+                log.info(
+                    "Fleet: %s está na página, mas o botão de sua rota não "
+                    "corresponde ao contrato individual do jogo.",
+                    decision.registration,
                 )
                 continue
-            else:
-                result["status"] = "decolagem_sem_confirmacao"
-                log.warning(
-                    "Fleet: envio individual da rota %s para %s com estado "
-                    "inconclusivo após atualizar o jogo "
-                    "(em_voo=%s, pousada=%s, rota_igual=%s, botao_ativo=%s). "
-                    "Interrompendo para evitar ação duplicada.",
-                    row["route_id"], decision.registration,
-                    status.get("inflight"), status.get("landed"),
-                    status.get("same_route"), status.get("button_ready"),
+
+            # Re-read the game's live landing state and the current duplicate
+            # policy before any native click. No stale or blocked route may depart.
+            ready = {str(item.get("id")) for item in collect_dispatch_rows(bot)}
+            fresh = plan_dispatch(
+                [aircraft_id], registry.snapshot(allow_duplicates=False)
+            )
+            if aircraft_id not in ready or len(fresh) != 1 or not fresh[0].approved:
+                log.info(
+                    "Fleet: %s não está mais pousada ou aprovada; sem despacho.",
+                    decision.registration,
                 )
+                continue
+
+            # The live route row could have changed since the first read.
+            latest = [
+                item for item in collect_route_rows(bot)
+                if str(item.get("aircraft_id") or "") == aircraft_id
+            ]
+            if len(latest) != 1 or not native_route_button(aircraft_id, latest[0]):
+                log.warning(
+                    "Fleet: vínculo aeronave/rota mudou para %s; sem despacho.",
+                    decision.registration,
+                )
+                continue
+            if (latest[0]["route_id"] != row["route_id"]
+                    or latest[0]["action"] != row["action"]):
+                log.warning(
+                    "Fleet: rota de %s mudou desde a leitura anterior; sem despacho.",
+                    decision.registration,
+                )
+                continue
+            if not bot.js(
+                _MARK_ROUTE_JS, aircraft_id, row["route_id"], row["action"]
+            ):
+                log.warning(
+                    "Fleet: comando nativo da rota %s mudou; sem despacho.",
+                    decision.registration,
+                )
+                continue
+
+            # Final authorization. The native game route button carries a ROUTE ID.
+            ready = {str(item.get("id")) for item in collect_dispatch_rows(bot)}
+            fresh = plan_dispatch(
+                [aircraft_id], registry.snapshot(allow_duplicates=False)
+            )
+            if aircraft_id not in ready or len(fresh) != 1 or not fresh[0].approved:
+                continue
+            result["native_individual"] += 1
+            reply_hint, reply_observer = _reply_observer(bot)
+            try:
+                control = bot.driver.find_element(
+                    By.CSS_SELECTOR,
+                    f'#routeAction #routeMainList{row["route_id"]} '
+                    f'[data-am4-safe-route-depart="{aircraft_id}"]',
+                )
+                if bot.dry_run or bot.stopping:
+                    aborted = True
+                    break
+                control.click()
+            except WebDriverException as exc:
+                result["status"] = "clique_individual_resultado_incerto"
+                log.warning(
+                    "Fleet: clique de %s na rota %s incerto (%s); interrompendo.",
+                    decision.registration, row["route_id"], type(exc).__name__,
+                )
+                aborted = True
                 break
-        result["departed"] += 1
-        result["status"] = ("decolagens_parciais_com_recusas"
-                            if result["rejected"] else "decolagens_confirmadas")
-        bot.count("departures")
-        log.info(
-            "Fleet: decolagem individual CONFIRMADA de %s "
-            "(aeronave ID %s, rota ID %s).",
-            decision.registration, aircraft_id, row["route_id"],
-        )
+            confirmed = _confirm_inflight(
+                bot, aircraft_id, on_poll=reply_observer
+            )
+            if not confirmed:
+                status = reconcile_failed_confirmation(
+                    bot, aircraft_id, row["route_id"]
+                )
+                if status.get("inflight") is True:
+                    confirmed = True  # late confirmation after the UI refresh
+                elif (
+                    status.get("inflight") is False
+                    and status.get("landed") is True
+                    and status.get("same_route") is True
+                    and status.get("button_ready") is True
+                ):
+                    result["rejected"] += 1
+                    if result["departed"] == 0:
+                        result["status"] = "comandos_recusados_no_jogo"
+                    else:
+                        result["status"] = "decolagens_parciais_com_recusas"
+                    log.warning(
+                        "Fleet: %s (rota %s) CONTINUA POUSADA após atualização "
+                        "do jogo; comando individual não foi efetivado "
+                        "(resposta: %s). Sem repetição; verificando outras "
+                        "aeronaves aprovadas.",
+                        decision.registration, row["route_id"],
+                        (
+                            reply_hint["reason"] if reply_hint["reason"] != "nao_informado"
+                            else status.get("response_reason", "nao_informado")
+                        ),
+                    )
+                    continue
+                else:
+                    result["status"] = "decolagem_sem_confirmacao"
+                    log.warning(
+                        "Fleet: envio individual da rota %s para %s com estado "
+                        "inconclusivo após atualizar o jogo "
+                        "(em_voo=%s, pousada=%s, rota_igual=%s, botao_ativo=%s). "
+                        "Interrompendo para evitar ação duplicada.",
+                        row["route_id"], decision.registration,
+                        status.get("inflight"), status.get("landed"),
+                        status.get("same_route"), status.get("button_ready"),
+                    )
+                    aborted = True
+                    break
+            result["departed"] += 1
+            result["status"] = ("decolagens_parciais_com_recusas"
+                                if result["rejected"] else "decolagens_confirmadas")
+            bot.count("departures")
+            log.info(
+                "Fleet: decolagem individual CONFIRMADA de %s "
+                "(aeronave ID %s, rota ID %s).",
+                decision.registration, aircraft_id, row["route_id"],
+            )
+
+        if not pending or aborted or not rows:
+            break
+        ajax_fn = getattr(bot, "ajax", None)
+        if not callable(ajax_fn):
+            break
+        try:
+            next_url = bot.js(_NEXT_ROUTES_PAGE_JS)
+        except WebDriverException:
+            break
+        if not isinstance(next_url, str) or not next_url or next_url in visited_pages:
+            break
+        visited_pages.add(next_url)
+        try:
+            ajax_fn(next_url, "routeAction", timeout=12)
+        except WebDriverException:
+            break
+
+    if pending and not aborted:
+        result["not_supported"] += len(pending)
     return result

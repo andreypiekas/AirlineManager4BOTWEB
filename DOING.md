@@ -1,5 +1,18 @@
 # DOING — Registro de Alterações
 
+## 2026-12-28 — Decolagem Geral em Múltiplos Lotes (`#departAll` + `#listDepartAll`), Nova Rodada Pós-Reabastecimento e Despacho Seletivo Paginado
+
+- **Causa raiz comprovada nos logs reais do Raspberry Pi e no DOM ao vivo de `routes_main.php`:**
+  - Com a frota de 266 aeronaves, o botão `#departAll` de `routes_main.php` (`Depart <span id="maxDepartFleetList">N</span>`) despachava apenas um lote por clique (queimando apenas ~`0,9M–1,5M Lbs` ≈ 4–10 aeronaves por ciclo mesmo com o tanque 100% cheio em `29,47M Lbs`), enquanto 15–20 aeronaves pousavam a cada ciclo — fazendo a frota em voo cair progressivamente de `251` para `147` até o operador acionar manualmente `Depart all`.
+  - Além disso, quando o tanque secava em horários de combustível caro e era reabastecido logo em seguida em `_check_market()`, o bot só tentava decolar novamente no ciclo seguinte (5–10 min depois).
+  - No modo seletivo (`selective_dispatch` / `route_list_dispatch`), havia teto fixo de `limit=20` e leitura apenas da página 1 de `#routesContainer` (sem paginar `Next` para páginas seguintes).
+- **Correções aplicadas (`config/defaults.ini`, `src/bot.py`, `src/selective_depart.py`, `src/routes_list_depart.py`):**
+  - Adicionado seletor `depart_all_sidebar = //*[@id='listDepartAll']//button` (`route_depart.php?mode=all&ids=x`).
+  - `_depart_all()` (`src/bot.py`) agora lê `#landedList > div[id^='flightStatus']` e `#inflightList .countdown_amount` antes/depois de cada clique, repete automaticamente em múltiplos lotes (até 25 lotes por ciclo) atualizando `routes.php` entre lotes enquanto houver redução real de aeronaves pousadas, recorre automaticamente ao botão geral da barra lateral (`#listDepartAll`) se `#departAll` ficar inativo/sem avanço com aeronaves ainda pousadas, e interrompe imediatamente se não houver progresso (ex.: falta de combustível/CO₂/manutenção) sem nunca entrar em loop infinito.
+  - Em `_cycle()` (`src/bot.py`): quando `_depart_all()` termina com aeronaves ainda pousadas (`_last_depart_remaining_landed > 0`) e `_check_market()` acabou de comprar combustível ou CO₂, dispara imediatamente uma nova rodada de `_depart_all()` no mesmo ciclo.
+  - Em `selective_dispatch()` e `route_list_dispatch()`: elevado o teto padrão de `20` para `100` e adicionada paginação nativa via `Next` (`routes.php?start=...`, até 20 páginas) para despachar aeronaves aprovadas além da página 1.
+- **Validação:** nova suíte `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/mercado (`77/77` pytest aprovados), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`.
+
 ## 2026-12-28 — Suporte a Cupom de Desconto de Combustível no Mercado (`fuel.php`)
 
 - **Mapeamento ao vivo do DOM real de `fuel.php` (somente leitura, com cupom `-25%` ativo):**
