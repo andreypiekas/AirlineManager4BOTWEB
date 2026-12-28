@@ -6,7 +6,7 @@
 - **Implementação (`config/defaults.ini`, `src/market.py`, `src/bot.py`, `src/dashboard.py`, `assets/web/index.html`):**
   - Seletores `fuel_discount`, `fuel_sum_cost`, `co2_discount` e `co2_sum_cost` lidos sem espera (`timeout=0`), com fallback pelo `#sumCost` vs. `#amountInput`.
   - Decisão de compra (`effective_price <= buy_at` / `excellent_at`), quantidade comprável (`market_affordable_quantity`), custo estimado/confirmado (`market_purchase_cost`), preço médio em tanque (`stock_price`), logs, Telegram e card da Visão Geral (`(-XX% · bruto)`) agora consideram o cupom ativo; `PriceHistory` (`prices.json`) e `MarketQuote` preservam o preço bruto para não distorcer percentis históricos ou ROI de longo prazo.
-- Validado com `tests/test_market.py` + `test_translation_coverage.py` + `test_parked_route_quote.py` + `test_melhorias_120.py` (**83/83 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+- Validado com `tests/test_market.py` + `test_translation_coverage.py` + `test_parked_route_quote.py` + `test_melhorias_120.py` (**83/83 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** (`8661c71`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-fuelcoupon-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 111/111 SHA-256 incluindo `config/defaults.ini`, `HTTP 403` sem token na LAN, rollback `melhorias120-ux-dispatch-arm64`).
 
 ## 2026-12-26 — Filtro de Demanda Pré-Despacho (`dispatch_profitability.py`) + Reformulação Visual das 6 Telas
 
