@@ -1,5 +1,19 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Contorno do Bug do AM4 na Página 1 de `Routes` (`THERE ARE NO ACTIVE ROUTES` com ≥ 20 `Pending`)
+
+- **Causa raiz comprovada pelos prints ao vivo do jogo (`17h59`) e logs do Raspberry Pi (`17h54–18h04`):**
+  - Com **27–28 aeronaves em `Pending`** (entregas + A-checks), o próprio AM4 ocupa todo o `LIMIT 0, 20` da página 1 de `routes_main.php` (`routes.php?start=0`), renderizando **`THERE ARE NO ACTIVE ROUTES`** sem nenhuma linha `[id^='routeMainList']` e **sem o botão `#departAll`**, deixando apenas o paginador **`[1] [Next]`** (`routes.php?start=20&sort=`).
+  - Ao avançar para a **página 2** (`routes.php?start=20&sort=`), o botão vermelho **`Depart 20` (`#departAll`)** e todas as aeronaves pousadas com botões individuais `Depart` (`#listDepart<route_id>`) aparecem normalmente.
+  - Esse bug do jogo travava os dois modos do bot:
+    1. **Modo geral (`_depart_all` em `src/bot.py`)**: ao cair para `routes_main.php`, checava `#departAll` apenas na página 1 vazia e encerrava com `botão geral inativo`.
+    2. **Modo seletivo / filtro de demanda (`route_list_dispatch` em `src/routes_list_depart.py`)**: a linha `if not pending or aborted or not rows: break` interrompia a paginação na página 1 vazia (`mapeadas 0 rotas da página 1`) antes de clicar em `Next` (`routes.php?start=20&sort=`).
+- **Correções aplicadas (`src/routes_list_depart.py`, `src/bot.py`, `tests/test_multi_batch_depart.py`):**
+  - Criado helper compartilhado `find_next_routes_page(bot)` (`#routeAction .pagination` / `#popContent .pagination`) para localizar o link nativo `Next` (`routes.php?start=...`).
+  - Em `route_list_dispatch()` (`src/routes_list_depart.py`): removida a interrupção prematura em páginas vazias (`not rows`), adicionada tolerância de até 6 páginas vazias consecutivas, limite de `30` páginas e segunda varredura automática (até 3 passagens) quando decolagens deslocam aeronaves pousadas para páginas anteriores.
+  - Em `Bot._depart_all()` (`src/bot.py`): criado `_find_routes_depart_all_button(bot)` que avança automaticamente via `Next` até encontrar `#departAll` ativo (página 2+), preserva a URL da página ativa entre lotes, amplia a busca da aba `Landed` no documento inteiro e registra diagnóstico conciso de controles (`sidebar=...`, `routes_depart=...`, `paginas_routes=...`) caso ambos fiquem indisponíveis.
+- **Validação:** 3 novos testes de regressão em `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/registro (**50/50 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard` (`SMOKE_OK`).
+
 ## 2026-12-29 — Correção da Visibilidade de `#flightInfo` / `#listDepartAll` após `hideAllWhenClick()`
 
 - **Causa raiz comprovada nos logs das `17h39–17h50` e no DOM capturado (`step_24.json` / `step_28.json`):**

@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Contorno do Bug do AM4 na Página 1 de `Routes` (`THERE ARE NO ACTIVE ROUTES` com ≥ 20 `Pending`)
+
+- **Diagnóstico ao vivo (prints do jogo `17h59` + logs do Raspberry Pi `17h54–18h04`):** com `27–28` aeronaves em `Pending`, o jogo devolve a página 1 de `routes_main.php` completamente vazia (`THERE ARE NO ACTIVE ROUTES`, sem `#departAll` e sem linhas `[id^='routeMainList']`), expondo apenas `[1] [Next]`; na página 2 (`routes.php?start=20&sort=`), `[Depart 20]` (`#departAll`) e todos os botões individuais `Depart` aparecem normalmente. Isso fazia `_depart_all()` parar na página 1 sem `#departAll` e fazia `route_list_dispatch()` abortar em `or not rows: break` na página 1 (`mapeadas 0 rotas da página 1`) quando `skip_unprofitable_departures=on` estava ativo.
+- **Implementação (`src/routes_list_depart.py`, `src/bot.py`, `tests/test_multi_batch_depart.py`):**
+  - Exportado `find_next_routes_page(bot)` e atualizado `route_list_dispatch()` para avançar via `Next` mesmo em páginas vazias (até 6 vazias consecutivas, até 30 páginas) e repetir varredura (até 3 passagens) quando decolagens deslocam pousadas para páginas anteriores.
+  - Adicionado `_find_routes_depart_all_button(bot)` em `src/bot.py` para paginar `routes_main.php` até encontrar `#departAll` ativo (página 2+) tanto na entrada quanto entre lotes, ampliada a seleção da aba `Landed` no documento e incluído diagnóstico conciso `_diagnose_depart_controls(bot)`.
+- Validado com 3 novos testes de regressão em `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/registro (**50/50 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard` (`SMOKE_OK`). Enviado em `codex/autonomia-a0-a1-20261122`; aguardando autorização do operador para sincronizar na `main` e implantar no Raspberry Pi.
+
 ## 2026-12-29 — Restauração de `#flightInfo` e Uso Direto de `#listDepartAll` Sem `hideAllWhenClick()`
 
 - **Diagnóstico ao vivo (`17h39–17h50` + DOM capturado):** abrir `routes_main.php` via `#mapRoutes` acionava `hideAllWhenClick()` ocultando `#flightInfo`, o que fazia `is_displayed()` em `#listDepartAll//button` retornar `False` e deixava dezenas de aviões pousados sem despacho (`31 pousadas, botão geral inativo`).

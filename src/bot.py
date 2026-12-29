@@ -69,6 +69,7 @@ from native_demand_scan import prepare_requested_scan, requested_work, run_deman
 from native_demand_store import DemandStore
 from route_observation import RouteObservationRequest, observe_routes
 from route_registry import RouteRegistry
+from routes_list_depart import find_next_routes_page
 from selective_depart import selective_dispatch
 from seats import optimize_seats
 
@@ -176,7 +177,7 @@ def _find_sidebar_depart_button(bot, *, activate_tab: bool = False):
                     "if (info) { info.style.display = 'block'; }"
                     "const sec = document.getElementById('flightInfoSecContainer');"
                     "if (sec) { sec.style.display = 'block'; }"
-                    "const tab = document.querySelector(\"#flightInfo [onclick*='showFlightStatusList'][onclick*='landed']\");"
+                    "const tab = document.querySelector(\"[onclick*='showFlightStatusList'][onclick*='landed']\");"
                     "if (tab) { tab.click(); }"
                     "const box = document.getElementById('listDepartAll');"
                     "if (box && box.style.display === 'none') { box.style.display = ''; }"
@@ -204,6 +205,71 @@ def _find_sidebar_depart_button(bot, *, activate_tab: bool = False):
         if "route_depart.php" in onclick and "mode=all" in onclick:
             return btn
     return None
+
+
+def _find_routes_depart_all_button(bot, *, max_pages: int = 10) -> tuple[Optional[WebElement], str, int]:
+    """Locate an active #departAll in Routes, advancing past empty pages via native 'Next'.
+
+    When 20+ Pending aircraft exist, AM4's SQL OFFSET 0 leaves page 1 of routes_main.php
+    empty ('THERE ARE NO ACTIVE ROUTES', with no #departAll button) while page 2+
+    exposes the active 'Depart N' (#departAll) button.
+    """
+    visited: set[str] = set()
+    current_url = "routes.php"
+    pages_checked = 0
+    ajax_fn = getattr(bot, "ajax", None)
+    for page_idx in range(max(1, int(max_pages))):
+        if getattr(bot, "stopping", False):
+            break
+        pages_checked += 1
+        cand = bot._find(bot._sel("depart_all"), timeout=3 if page_idx == 0 else 2)
+        if _is_depart_button_ready(cand):
+            return cand, current_url, pages_checked
+        if not callable(ajax_fn):
+            break
+        next_url = find_next_routes_page(bot)
+        if not next_url or next_url in visited:
+            break
+        visited.add(next_url)
+        try:
+            ajax_fn(next_url, "routeAction", timeout=12)
+        except (TimeoutException, WebDriverException):
+            break
+        current_url = next_url
+    return None, current_url, pages_checked
+
+
+def _diagnose_depart_controls(bot) -> str:
+    """Return a concise metadata-only summary of sidebar/popup depart controls for diagnostics."""
+    js_fn = getattr(bot, "js", None)
+    if not callable(js_fn):
+        return ""
+    try:
+        info = js_fn(
+            "const sb = document.querySelector('#listDepartAll button');"
+            "const da = document.getElementById('departAll');"
+            "return {"
+            "  sb_exists: !!sb,"
+            "  sb_vis: !!(sb && sb.getClientRects && sb.getClientRects().length),"
+            "  sb_dis: !!(sb && (sb.disabled || (sb.className || '').includes('not-active'))),"
+            "  sb_has_all: !!(sb && String(sb.getAttribute('onclick') || '').includes('mode=all')),"
+            "  da_exists: !!da,"
+            "  da_vis: !!(da && da.getClientRects && da.getClientRects().length),"
+            "  da_dis: !!(da && (da.disabled || (da.className || '').includes('not-active'))),"
+            "  rows: document.querySelectorAll(\"#popContent [id^='routeMainList']\").length"
+            "};"
+        )
+    except WebDriverException:
+        return ""
+    if not isinstance(info, dict):
+        return ""
+    sb = "ausente" if not info.get("sb_exists") else (
+        f"vis={int(bool(info.get('sb_vis')))}/dis={int(bool(info.get('sb_dis')))}/all={int(bool(info.get('sb_has_all')))}"
+    )
+    da = "ausente" if not info.get("da_exists") else (
+        f"vis={int(bool(info.get('da_vis')))}/dis={int(bool(info.get('da_dis')))}"
+    )
+    return f"sidebar={sb}, routes_depart={da}, rotas_pag={int(info.get('rows') or 0)}"
 
 
 def _click_bulk_depart_batch(bot, button, state_before: Optional[dict]) -> tuple[Optional[dict], int]:
@@ -1765,6 +1831,8 @@ class Bot:
         last_state = initial_state
         using_sidebar = False
         active_btn = None
+        current_routes_url = "routes.php"
+        routes_pages_checked = 0
 
         if initial_state is not None and initial_state["landed"] > 0:
             if not self.dry_run:
@@ -1776,22 +1844,16 @@ class Bot:
                 else:
                     self.open_popup("routes_main.php", "Routes", "nav_routes")
                     popup_still_open = True
-                    cand = self._find(self._sel("depart_all"), timeout=5)
-                    if _is_depart_button_ready(cand):
-                        active_btn = cand
+                    active_btn, current_routes_url, routes_pages_checked = _find_routes_depart_all_button(self)
             else:
                 active_btn = _find_sidebar_depart_button(self, activate_tab=False)
                 if active_btn is None:
                     if not popup_still_open:
                         self.open_popup("routes_main.php", "Routes", "nav_routes")
                         popup_still_open = True
-                    cand = self._find(self._sel("depart_all"), timeout=5)
-                    if _is_depart_button_ready(cand):
-                        active_btn = cand
+                    active_btn, current_routes_url, routes_pages_checked = _find_routes_depart_all_button(self)
         elif initial_state is None:
-            cand = self._find(self._sel("depart_all"), timeout=5)
-            if _is_depart_button_ready(cand):
-                active_btn = cand
+            active_btn, current_routes_url, routes_pages_checked = _find_routes_depart_all_button(self, max_pages=1)
 
         dispatch_status = "sem_aeronaves_prontas"
         batches_sent = 0
@@ -1800,7 +1862,12 @@ class Bot:
 
         if active_btn is None:
             if initial_state is not None and initial_state["landed"] > 0:
-                log_flights.info("Diagnóstico de decolagem: nenhuma decolagem disponível (%d pousadas, botão geral inativo).", initial_state["landed"])
+                diag = _diagnose_depart_controls(self)
+                suffix = f" | {diag}, paginas_routes={routes_pages_checked}" if diag else ""
+                log_flights.info(
+                    "Diagnóstico de decolagem: nenhuma decolagem disponível (%d pousadas, botão geral inativo%s).",
+                    initial_state["landed"], suffix,
+                )
                 self._last_depart_remaining_landed = initial_state["landed"]
             else:
                 log_flights.info("Diagnóstico de decolagem: nenhuma decolagem disponível (botão geral inativo).")
@@ -1834,8 +1901,8 @@ class Bot:
                         if using_sidebar:
                             self.open_popup("routes_main.php", "Routes", "nav_routes")
                             popup_still_open = True
-                            alt = self._find(self._sel("depart_all"), timeout=3)
-                            if _is_depart_button_ready(alt):
+                            alt, current_routes_url, _ = _find_routes_depart_all_button(self)
+                            if alt is not None:
                                 using_sidebar = False
                                 active_btn = alt
                                 log_flights.info(
@@ -1877,11 +1944,11 @@ class Bot:
                     ajax_fn = getattr(self, "ajax", None)
                     if callable(ajax_fn):
                         try:
-                            ajax_fn("routes.php", "routeAction", timeout=10)
+                            ajax_fn(current_routes_url or "routes.php", "routeAction", timeout=10)
                         except (TimeoutException, WebDriverException):
                             pass
-                    cand = self._find(self._sel("depart_all"), timeout=3)
-                    if _is_depart_button_ready(cand):
+                    cand, current_routes_url, _ = _find_routes_depart_all_button(self)
+                    if cand is not None:
                         next_btn = cand
                     if next_btn is None:
                         alt = _find_sidebar_depart_button(self, activate_tab=True)
