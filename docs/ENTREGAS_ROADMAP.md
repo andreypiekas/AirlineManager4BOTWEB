@@ -6,7 +6,7 @@
 - **Implementação (`src/fleet_automation.py`, `src/bot.py`, `tests/test_fleet_automation_and_hubs.py`):**
   - Pré-checagem fail-closed `check_replacement_buy_readiness()` garantindo G4 ativo, zero intenções pendentes, limites 24h/tetos livres, saldo conservador ≥ `preço_substituta + buffer_cabine + reserva`, motor válido e rota candidata antes de vender (nunca deixa hangar vazio).
   - Filtro estrito de aeronaves pousadas (`#landedList`), confirmação obrigatória de crédito real no saldo (`READ_SELL_OUTCOME_JS` + `cash_after - cash_before`), exclusão automática de registros históricos sem ganho de caixa (`_is_confirmed_swap_entry`), atualização imediata de `stats.hangar_free` e execução imediata de G4 (`min_interval_seconds=0.0`) no mesmo ciclo logo após venda confirmada.
-- Validado com `tests/test_fleet_automation_and_hubs.py` + suíte G4/decolagem/mercado, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+- Validado com `tests/test_fleet_automation_and_hubs.py` + suíte G4/decolagem/mercado (**49/49 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** (`69c901c`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-safeswap-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 111/111 SHA-256, `HTTP 403` sem token na LAN, rollback `melhorias120-departall-arm64`, `model_swaps_24h=1` real após descartar os 19 falsos positivos históricos).
 
 ## 2026-12-28 — Decolagem Geral em Múltiplos Lotes (`#departAll` + `#listDepartAll`), Reenvio Pós-Reabastecimento e Seletivo Paginado
 
