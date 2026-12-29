@@ -295,8 +295,11 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
         visited_pages: set[str] = set()
         consecutive_empty = 0
         pass_departed = 0
+        current_page_url: str | None = None
+        same_page_restores = 0
+        page_idx = 0
 
-        for page_idx in range(max_pages):
+        while page_idx < max_pages:
             if not pending or aborted or bot.dry_run or bot.stopping:
                 break
             try:
@@ -319,6 +322,7 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                 len(rows), page_idx + 1,
             )
 
+            restored_same_page = False
             for decision in list(pending.values()):
                 if bot.dry_run or bot.stopping:
                     aborted = True
@@ -327,13 +331,15 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                 candidates = matching_rows.get(aircraft_id, [])
                 if len(candidates) == 0:
                     continue  # May appear on a subsequent Routes page.
-                pending.pop(aircraft_id, None)
-                handled_ids.add(aircraft_id)
                 if len(candidates) > 1:
+                    pending.pop(aircraft_id, None)
+                    handled_ids.add(aircraft_id)
                     result["not_supported"] += 1
                     continue
                 row = native_route_button(aircraft_id, candidates[0])
                 if not row:
+                    pending.pop(aircraft_id, None)
+                    handled_ids.add(aircraft_id)
                     result["not_supported"] += 1
                     log.info(
                         "Fleet: %s está na página, mas o botão de sua rota não "
@@ -349,6 +355,8 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                     [aircraft_id], registry.snapshot(allow_duplicates=False)
                 )
                 if aircraft_id not in ready or len(fresh) != 1 or not fresh[0].approved:
+                    pending.pop(aircraft_id, None)
+                    handled_ids.add(aircraft_id)
                     log.info(
                         "Fleet: %s não está mais pousada ou aprovada; sem despacho.",
                         decision.registration,
@@ -356,10 +364,24 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                     continue
 
                 # The live route row could have changed since the first read.
+                # AM4's #runme after a departure often resets #routeAction back to empty
+                # page 1; when that happens on a paginated page, restore current_page_url
+                # before concluding the aircraft/route binding changed.
+                all_latest = collect_route_rows(bot)
+                if not all_latest and current_page_url and callable(ajax_fn) and same_page_restores < 25:
+                    same_page_restores += 1
+                    try:
+                        ajax_fn(current_page_url, "routeAction", timeout=12)
+                        restored_same_page = True
+                    except WebDriverException:
+                        pass
+                    break
                 latest = [
-                    item for item in collect_route_rows(bot)
+                    item for item in all_latest
                     if str(item.get("aircraft_id") or "") == aircraft_id
                 ]
+                pending.pop(aircraft_id, None)
+                handled_ids.add(aircraft_id)
                 if len(latest) != 1 or not native_route_button(aircraft_id, latest[0]):
                     log.warning(
                         "Fleet: vínculo aeronave/rota mudou para %s; sem despacho.",
@@ -464,7 +486,25 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                     "(aeronave ID %s, rota ID %s).",
                     decision.registration, aircraft_id, row["route_id"],
                 )
+                # AM4's server script frequently reloads routes.php (empty page 1) after
+                # confirming a single departure. Restore current_page_url immediately so
+                # the remaining approved aircraft on this page depart without dropping.
+                if pending and current_page_url and callable(ajax_fn) and same_page_restores < 25:
+                    try:
+                        post_rows = collect_route_rows(bot)
+                    except WebDriverException:
+                        post_rows = []
+                    if not post_rows:
+                        same_page_restores += 1
+                        try:
+                            ajax_fn(current_page_url, "routeAction", timeout=12)
+                            restored_same_page = True
+                        except WebDriverException:
+                            pass
+                        break
 
+            if restored_same_page:
+                continue
             if not pending or aborted or consecutive_empty >= max_consecutive_empty:
                 break
             if not callable(ajax_fn):
@@ -477,6 +517,9 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                 ajax_fn(next_url, "routeAction", timeout=12)
             except WebDriverException:
                 break
+            current_page_url = next_url
+            same_page_restores = 0
+            page_idx += 1
 
         if not pending or aborted or pass_departed <= 0 or pass_idx + 1 >= max_passes:
             break
