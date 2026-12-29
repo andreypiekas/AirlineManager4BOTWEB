@@ -306,7 +306,7 @@ def evaluate_ready_departures(
         "blocked_count": len(blocked_ids),
         "min_profit_usd": min_profit,
         "blocked_ids": blocked_ids,
-        "blocked_aircraft": blocked_aircraft[:50],
+        "blocked_aircraft": blocked_aircraft[:500],
     }
     save_profitability_report(report, data_dir=data_dir)
     log.info(

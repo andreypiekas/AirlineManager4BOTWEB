@@ -472,3 +472,64 @@ def test_reserved_original_route_is_never_picked_by_second_aircraft(tmp_path, mo
     assert {dest for _, dest in picked} == {"FNA", "HTN"}
     # Crucially: 21-400-6 did NOT move onto ADD (the exhausted route just vacated by 21-400-3)!
     assert all(dest != "ADD" for _, dest in picked)
+
+
+def test_aircraft_landed_at_non_hub_swaps_to_another_owned_hub_and_restores(tmp_path, monkeypatch):
+    """Aircraft stuck at non-hub end (LIM on GRU-LIM) can swap to LIM-DXB (owned hub) and later restore LIM-GRU."""
+    import boost_temp_reroute as mod
+    import fleet as fleet_mod
+    import paths
+
+    monkeypatch.setattr(paths, "current", lambda: SimpleNamespace(data=tmp_path, label="test"))
+    base_noon_utc = float(86400 * 20000 + 12 * 3600)
+    monkeypatch.setattr(mod.time, "time", lambda: base_noon_utc)
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    gru = endpoint("2947", code="GRU", name="Guarulhos")
+    lim = endpoint("3100", code="LIM", name="Lima")
+    reg.record("22237429", "21-400-2", "MC-21-400", gru, lim, source="game", profit_per_day=900_000)
+
+    store = BoostTempRerouteStore(data_dir=tmp_path)
+    store.save_plan({
+        "enabled": True,
+        "trigger_mode": "always",
+        "min_boost_remaining_hours": 2.0,
+        "max_swaps_per_cycle": 5,
+        "max_active_temp_routes": 150,
+        "max_route_fee_usd": 1_500_000,
+        "min_net_profit_after_fees_usd": 100_000,
+    })
+    assert store.load()["plan"]["max_active_temp_routes"] == 150
+
+    save_profitability_report({
+        "checked_at": base_noon_utc,
+        "blocked_aircraft": [{
+            "aircraft_id": "22237429", "registration": "21-400-2", "model": "MC-21-400", "reason": "demanda_esgotada",
+        }],
+    }, data_dir=tmp_path)
+
+    monkeypatch.setattr(mod, "load_market", lambda: [{
+        "id": "10", "name": "MC-21-400", "speed": 870, "fuel": 19, "capacity": 230, "range": 5500, "runway": 5000,
+    }])
+    # Owned hubs are GRU (2947) and BOG (3120), NOT LIM (3100).
+    monkeypatch.setattr(mod, "HubRegistry", lambda: SimpleNamespace(
+        snapshot=lambda: {"hubs": [{"id": "2947", "code": "GRU"}, {"id": "3120", "code": "BOG"}]}
+    ))
+    # Candidate list has non-hub SCL (3150) AND owned hub BOG (3120): must pick ONLY owned hub BOG!
+    monkeypatch.setattr(fleet_mod, "search_routes", lambda bot, hid, dist, rwy: [
+        RouteCandidate("3150", "Santiago", 2450.0, 3500, 1200, 500, 12000, code="SCL"),
+        RouteCandidate("3120", "Bogota", 1900.0, 2800, 900, 350, 12000, code="BOG"),
+    ])
+    monkeypatch.setattr(mod, "_live_route", lambda b, aid: LiveRoute("9001", False, ("LIM", "GRU"), True, ""))
+
+    picked = []
+
+    def fake_swap(bot, registry, row, origin, destination, **kwargs):
+        picked.append((origin["code"], destination["code"]))
+        return "trocada", 280_000
+
+    monkeypatch.setattr(mod, "swap_aircraft_route", fake_swap)
+    bot = _FakeBot(boost_text="4x Speed active:08:00:00")
+    out = run_boost_temp_reroute_cycle(bot, reg, data_dir=tmp_path)
+    assert out["swapped"] == 1
+    assert picked == [("LIM", "BOG")]

@@ -3591,8 +3591,8 @@
       fBrMode.inp.appendChild(o);
     }
     const fBrMinHours = makeField("Tempo mín. restante até reset/fim do boost (h)", "number", { id: "faBrMinHours", min: 0.5, max: 48, step: 0.5 });
-    const fBrMaxCycle = makeField("Máx. trocas por ciclo", "number", { id: "faBrMaxCycle", min: 1, max: 10 });
-    const fBrMaxActive = makeField("Máx. rotas temporárias simultâneas", "number", { id: "faBrMaxActive", min: 1, max: 100 });
+    const fBrMaxCycle = makeField("Máx. trocas por ciclo", "number", { id: "faBrMaxCycle", min: 1, max: 30 });
+    const fBrMaxActive = makeField("Máx. rotas temporárias simultâneas", "number", { id: "faBrMaxActive", min: 1, max: 300 });
     const fBrMaxFee = makeField("Taxa máx. por troca de rota (US$)", "number", { id: "faBrMaxFee", min: 100000, step: 100000 });
     const fBrMinNet = makeField("Lucro líq. mín. após taxas ida+volta (US$)", "number", { id: "faBrMinNet", min: 0, step: 50000 });
     const fBrReserve = makeField("Reserva mín. de caixa (US$)", "number", { id: "faBrReserve", min: 0, step: 1000000 });

@@ -1,5 +1,15 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Cobertura Total das Rotas Sem Demanda (`blocked_aircraft[:500]`, Troca Fora do Hub → Hub Próprio e Tetos `30/300`)
+
+- **Auditoria ao vivo no Raspberry Pi (`19h21`):**
+  - Confirmado que havia **`107` aeronaves retidas sem demanda**, mas `src/dispatch_profitability.py` truncava `blocked_aircraft` para `[:50]` (escondendo `57` aeronaves da fila de troca temporária!).
+  - Além disso, `boost_temp_reroute.py` pulava ~metade das aeronaves pousadas por estarem na ponta fora do hub (`orig_origin not in owned_hub_ids`), e tinha tetos máximos de `10`/ciclo e `100` simultâneas.
+- **Correções aplicadas (`src/dispatch_profitability.py`, `src/boost_temp_reroute.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229c`, `tests/test_boost_temp_reroute.py`):**
+  - Aumentado limite de `blocked_aircraft` gravado em `dispatch_profitability.json` de `50` para `500` (enxergando 100% das 107+ rotas sem demanda).
+  - Aeronaves pousadas na ponta fora do hub (`LIM` em `GRU ↔ LIM`) agora podem trocar temporariamente para outro **hub próprio** dentro do alcance (`LIM ↔ HUB_2`, preservando manutenção) e voltar para `LIM ↔ GRU` quando pousarem em `LIM`.
+  - Elevados os tetos configuráveis para até **`30` trocas/ciclo** e **`300` rotas temporárias simultâneas**, com log de diagnóstico detalhado por motivo (`skip_reasons`: `rota_com_escala`, `sem_candidato_hub`, `nao_cobre_taxas_ida_volta`, etc.).
+
 ## 2026-12-29 — Modo Padrão (Até Reset 00:00 UTC) vs. Apenas Boost 4x + Proteção de Rotas Reservadas na Troca Temporária
 
 - **Solicitação do operador + melhoria detectada nos logs ao vivo (`19h06–19h09`):**

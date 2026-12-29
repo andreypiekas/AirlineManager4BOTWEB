@@ -1,12 +1,19 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Cobertura Total das Rotas Sem Demanda (`blocked_aircraft[:500]`, Troca Fora do Hub → Hub Próprio e Tetos `30/300`)
+
+- **Auditoria ao vivo após deploy de `melhorias120-tempreroute-arm64` (`19h21`):** havia `107` aeronaves retidas sem demanda (com `13` já em rota temporária ativa), porém `dispatch_profitability.py` truncava `blocked_aircraft` em `50` itens (ocultando `57` aeronaves), `boost_temp_reroute.py` ignorava aeronaves paradas na ponta fora do hub e o teto do plano era `10`/ciclo e `100` simultâneas.
+- **Implementação (`src/dispatch_profitability.py`, `src/boost_temp_reroute.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229c`, `tests/test_boost_temp_reroute.py`):**
+  - Elevado `blocked_aircraft` para `[:500]`, habilitada troca temporária a partir de aeroportos fora do hub para outro hub próprio (`FAR ↔ HUB_2`, mantendo acesso a manutenção e restauração exata), elevados tetos para `30`/ciclo e `300` simultâneas e incluído log explícito de `skip_reasons`.
+- Validado com novo teste de regressão para aeronave parada fora do hub + suíte completa de decolagem/troca temporária, `node --check`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado em `codex/autonomia-a0-a1-20261122`; aguardando autorização do operador para sincronizar na `main` e atualizar o Raspberry Pi.
+
 ## 2026-12-29 — Modo Padrão (Até Reset 00:00 UTC) vs. Apenas Boost 4x e Proteção de Rotas Reservadas (`boost_temp_reroute.py`)
 
 - **Validação ao vivo prévia (`19h06–19h09`):** 10/10 trocas temporárias executadas ao vivo no Raspberry Pi (`PP-314` lucro est. `US$ 6,68M` + 9× `MC-21-400` `US$ 1,35M–2,48M`). Identificado que `21-400-6` ocupou `TXL ↔ ADD` recém-desocupada por `21-400-3` com demanda zerada.
 - **Implementação (`src/boost_temp_reroute.py`, `src/reroute.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229b`, `tests/test_boost_temp_reroute.py`):**
   - Seletor **`trigger_mode`** na seção **`4D · Troca Temporária de Rota Sem Demanda`**: **`always`** (Padrão — atua em `1x` ou `4x` sempre que esgotar demanda e restaura automaticamente no reset diário das **`00:00 UTC`**) ou **`boost_4x_only`** (apenas durante Boost 4x, restaurando ao fim do boost).
   - Reserva automática de rotas originais (`_reserved_original_keys`) impedindo outra aeronave de assumir uma rota recém-esgotada/reservada; rótulos IATA limpos (`ORIG ↔ DEST`) nos logs/UI e eliminação de mensagem/notificação duplicada (`Duplicidade resolvida`).
-- Validado com 2 novos testes em `tests/test_boost_temp_reroute.py` + suíte completa de decolagem/automação, `node --check`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado em `codex/autonomia-a0-a1-20261122`; aguardando autorização do operador para sincronizar na `main` e implantar no Raspberry Pi.
+- Validado com 2 novos testes em `tests/test_boost_temp_reroute.py` + suíte completa de decolagem/automação (**26/26 pytest**), `node --check`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** (`d3875ab`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-tempreroute-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 112/112 SHA-256, `HTTP 403` sem token na LAN, rollback `melhorias120-boostreroute2-arm64`, 13 rotas temporárias ativas confirmadas).
 
 ## 2026-12-29 — Correção de `Airport` em `boost_temp_reroute.py` e Janela de `600s` em `route_list_dispatch()`
 

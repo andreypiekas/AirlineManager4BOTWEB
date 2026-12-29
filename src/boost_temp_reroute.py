@@ -168,10 +168,10 @@ def normalize_plan(raw: Mapping[str, Any] | None) -> dict[str, Any]:
             src.get("min_boost_remaining_hours"), 0.5, 48.0, float(DEFAULT_PLAN["min_boost_remaining_hours"])
         ),
         "max_swaps_per_cycle": _clamp_int(
-            src.get("max_swaps_per_cycle"), 1, 10, int(DEFAULT_PLAN["max_swaps_per_cycle"])
+            src.get("max_swaps_per_cycle"), 1, 30, int(DEFAULT_PLAN["max_swaps_per_cycle"])
         ),
         "max_active_temp_routes": _clamp_int(
-            src.get("max_active_temp_routes"), 1, 100, int(DEFAULT_PLAN["max_active_temp_routes"])
+            src.get("max_active_temp_routes"), 1, 300, int(DEFAULT_PLAN["max_active_temp_routes"])
         ),
         "max_route_fee_usd": _clamp_int(
             src.get("max_route_fee_usd"), 100_000, 10_000_000, int(DEFAULT_PLAN["max_route_fee_usd"])
@@ -702,6 +702,12 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
     max_swaps = int(plan["max_swaps_per_cycle"])
     swapped = 0
     skipped = 0
+    skip_reasons: dict[str, int] = {}
+
+    def _note_skip(reason: str) -> None:
+        nonlocal skipped
+        skipped += 1
+        skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
 
     for item in blocked_list:
         if swapped >= max_swaps or getattr(bot, "stopping", False):
@@ -714,15 +720,18 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
         model_name = str(item.get("model") or rel.get("model") or "")
         model = find_model(market, model_name)
         if not model or not model.get("speed") or not model.get("fuel") or not model.get("capacity"):
-            skipped += 1
+            _note_skip("sem_dados_modelo")
             continue
         try:
             live = _live_route(bot, aid)
         except WebDriverException:
-            skipped += 1
+            _note_skip("erro_leitura_rota")
             continue
-        if not live or not live.landed or live.paused or live.stopover:
-            skipped += 1
+        if not live or not live.landed or live.paused:
+            _note_skip("em_voo_ou_pausada")
+            continue
+        if live.stopover:
+            _note_skip("rota_com_escala")
             continue
 
         cur_origin_code, cur_dest_code = live.codes[0], live.codes[1]
@@ -730,12 +739,9 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
         orig_dest = _resolve_endpoint_with_id(cur_dest_code, rel.get("destination"), hub_code_to_id)
         # Fail-closed: NEVER swap unless we can prove BOTH numeric IDs to guarantee exact restoration later!
         if not orig_origin or not orig_dest:
-            skipped += 1
+            _note_skip("aeroporto_sem_id")
             continue
-        if owned_hub_ids and orig_origin["id"] not in owned_hub_ids:
-            # Wait until the aircraft is landed at its owned hub so it can cleanly return later.
-            skipped += 1
-            continue
+        at_owned_hub = not owned_hub_ids or orig_origin["id"] in owned_hub_ids
 
         seats = int(model["capacity"])
         max_dist = bot.config.get_int(
@@ -760,6 +766,10 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                     continue
                 if cand.event_demand_boosted:
                     continue
+                # If landed at a non-hub airport, require the temporary destination to be one
+                # of our owned hubs so maintenance/A-checks remain reachable on the route.
+                if not at_owned_hub and cand.arr_id not in owned_hub_ids:
+                    continue
                 cand_ep = endpoint(cand.arr_id, code=cand.code)
                 if registry.is_occupied(orig_origin, cand_ep, aid):
                     continue
@@ -772,7 +782,7 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                 break
 
         if not candidates:
-            skipped += 1
+            _note_skip("sem_candidato_hub" if not at_owned_hub else "sem_candidatos")
             continue
 
         ranked = rank_candidates(
@@ -812,7 +822,7 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                 break
 
         if chosen is None or chosen_proj is None:
-            skipped += 1
+            _note_skip("nao_cobre_taxas_ida_volta")
             continue
 
         cand, econ = chosen
@@ -892,7 +902,7 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
             if plan.get("notify_telegram", True):
                 bot.notify(f"🔀 <b>Rota temporária ({esc(window_label)})</b>: {esc(msg)}", category="routes")
         else:
-            skipped += 1
+            _note_skip(f"recusada:{status}")
             log.info("Troca temporária ignorada para %s: %s.", reg, status)
 
     summary = {
@@ -902,6 +912,15 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
         **restore_stats,
         "swapped": swapped,
         "skipped": skipped,
+        "skip_reasons": skip_reasons,
+        "blocked_evaluated": len(blocked_list),
     }
+    if swapped or skipped or restore_stats.get("restored"):
+        reasons_txt = ", ".join(f"{k}={v}" for k, v in sorted(skip_reasons.items())) or "nenhum"
+        log.info(
+            "Troca temporária (%s): %d trocadas | %d restauradas | %d ignoradas (%s) | ativas %d/%d.",
+            window_label, swapped, restore_stats.get("restored", 0), skipped, reasons_txt,
+            len(active_swaps) + swapped, int(plan["max_active_temp_routes"]),
+        )
     store.record_last_run(summary)
     return summary
