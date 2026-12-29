@@ -4,7 +4,7 @@
 
 - **Diagnóstico ao vivo no Raspberry Pi (`17h03–17h23`):** `#departAll` dentro de `routes_main.php` lançava apenas 1–2 aeronaves por clique (limitado às pousadas da página 1) e travava com ~80 pousadas nas páginas 2–15; `#listDepartAll` não entrava em ação porque `#popup` seguia aberto e a barra lateral não estava na aba `Landed`.
 - **Implementação (`src/bot.py`, `tests/test_multi_batch_depart.py`):** `_depart_all()` em `modo=geral` agora fecha `#popup`, ativa a aba `Landed` da barra lateral (`showFlightStatusList(..., 'landed')`) e prioriza `#listDepartAll` (`route_depart.php?mode=all&ids=x`) em múltiplos lotes até zerar `#landedList`, aguardando estabilização real de cada onda (1,5 s sem mudança) e mantendo fallback bidirecional com `#departAll`.
-- Validado com `tests/test_multi_batch_depart.py` + suíte de decolagem/seletivo/automação, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+- Validado com `tests/test_multi_batch_depart.py` + suíte de decolagem/seletivo/automação (**50/50 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** (`5ec98f5`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-sidedepart-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 111/111 SHA-256, `HTTP 403` sem token na LAN, rollback `melhorias120-safeswap-arm64`).
 
 ## 2026-12-29 — Troca de Modelo Segura (`fleet_automation.py`): Pré-checagem G4, Confirmação Real de Venda e Compra Imediata na Sequência
 
