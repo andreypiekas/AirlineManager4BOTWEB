@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from boost_temp_reroute import (
     BoostTempRerouteStore,
     _resolve_endpoint_with_id,
+    next_utc_midnight,
     parse_speed_boost_text,
     project_temp_route_net_profit,
     run_boost_temp_reroute_cycle,
@@ -312,5 +313,162 @@ def test_web_api_boost_temp_reroute_endpoints(tmp_path, monkeypatch):
         assert restored["ok"] is True
         assert restored["marked"] == 1
         assert restored["boost_reroute"]["active_swaps"][0]["restore_requested"] is True
+        assert isinstance(restored["boost_reroute"].get("seconds_until_utc_reset"), int)
     finally:
         dash.stop()
+
+
+def test_always_mode_swaps_without_4x_boost_and_restores_at_utc_midnight(tmp_path, monkeypatch):
+    """Standard ('always') mode works at 1x speed and restores automatically at AM4's 00:00 UTC daily reset."""
+    import boost_temp_reroute as mod
+    import fleet as fleet_mod
+    import paths
+
+    monkeypatch.setattr(paths, "current", lambda: SimpleNamespace(data=tmp_path, label="test"))
+    # Pin clock to 12:00 UTC (12 hours remaining until 00:00 UTC reset).
+    base_noon_utc = float(86400 * 20000 + 12 * 3600)
+    clock = {"now": base_noon_utc}
+    monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    orig_o = endpoint("2499", code="DXB", name="Dubai")
+    orig_d = endpoint("3939", code="KMG", name="Kunming")
+    reg.record("26322466", "PP-288", "A380-800", orig_o, orig_d, source="game", profit_per_day=4_500_000)
+
+    store = BoostTempRerouteStore(data_dir=tmp_path)
+    store.save_plan({
+        "enabled": True,
+        "trigger_mode": "always",
+        "min_boost_remaining_hours": 2.0,
+        "max_swaps_per_cycle": 2,
+        "max_route_fee_usd": 1_500_000,
+        "min_net_profit_after_fees_usd": 200_000,
+    })
+
+    save_profitability_report({
+        "checked_at": base_noon_utc,
+        "blocked_aircraft": [{
+            "aircraft_id": "26322466",
+            "registration": "PP-288",
+            "model": "A380-800",
+            "route": "DXB ↔ KMG",
+            "remaining_yjf": [0, 0, 0],
+            "reason": "demanda_esgotada",
+        }],
+    }, data_dir=tmp_path)
+
+    monkeypatch.setattr(mod, "load_market", lambda: [{
+        "id": "2", "name": "A380-800", "speed": 1050, "fuel": 20, "capacity": 600, "range": 14500, "runway": 9680,
+    }])
+    monkeypatch.setattr(mod, "HubRegistry", lambda: SimpleNamespace(
+        snapshot=lambda: {"hubs": [{"id": "2499", "code": "DXB"}]}
+    ))
+    monkeypatch.setattr(fleet_mod, "search_routes", lambda bot, hid, dist, rwy: [
+        RouteCandidate("1234", "Singapore", 5840.0, 2600, 900, 450, 13000, code="SIN"),
+    ])
+
+    live_state = {"route": LiveRoute("7001", False, ("DXB", "KMG"), True, "")}
+    monkeypatch.setattr(mod, "_live_route", lambda bot, aid: live_state["route"])
+    swap_calls = []
+
+    def fake_swap(bot, registry, row, origin, destination, **kwargs):
+        swap_calls.append((origin["code"], destination["code"], destination["id"]))
+        live_state["route"] = LiveRoute("7002", False, (origin["code"], destination["code"]), True, "")
+        return "trocada", 615_000
+
+    monkeypatch.setattr(mod, "swap_aircraft_route", fake_swap)
+
+    # 1) No 4x boost active, 12h left before 00:00 UTC -> swaps cleanly in 'always' mode.
+    bot = _FakeBot(boost_text="Get 4x speed for 4 hours")
+    out1 = run_boost_temp_reroute_cycle(bot, reg, data_dir=tmp_path)
+    assert out1["swapped"] == 1
+    assert swap_calls == [("DXB", "SIN", "1234")]
+    rep = store.report()
+    assert rep["active_count"] == 1
+    assert rep["active_swaps"][0]["trigger_mode"] == "always"
+    assert rep["active_swaps"][0]["restore_at"] == next_utc_midnight(base_noon_utc)
+    assert rep["active_swaps"][0]["original_route_label"] == "DXB ↔ KMG"
+    assert rep["active_swaps"][0]["temp_route_label"] == "DXB ↔ SIN"
+
+    # 2) Still 18:00 UTC (before 00:00 UTC reset) -> does NOT restore early even though 4x boost is inactive!
+    clock["now"] = base_noon_utc + 6 * 3600
+    out2 = run_boost_temp_reroute_cycle(bot, reg, data_dir=tmp_path)
+    assert out2["restored"] == 0
+    assert store.report()["active_count"] == 1
+
+    # 3) Crosses 00:00 UTC demand reset -> automatically restores back to DXB ↔ KMG!
+    clock["now"] = next_utc_midnight(base_noon_utc) + 60
+    out3 = run_boost_temp_reroute_cycle(bot, reg, data_dir=tmp_path)
+    assert out3["restored"] == 1
+    assert swap_calls[-1] == ("DXB", "KMG", "3939")
+    assert store.report()["active_count"] == 0
+
+
+def test_reserved_original_route_is_never_picked_by_second_aircraft(tmp_path, monkeypatch):
+    """When Plane A leaves TXL-ADD (exhausted), Plane B at TXL must skip ADD and pick HTN instead."""
+    import boost_temp_reroute as mod
+    import fleet as fleet_mod
+    import paths
+
+    monkeypatch.setattr(paths, "current", lambda: SimpleNamespace(data=tmp_path, label="test"))
+    base_noon_utc = float(86400 * 20000 + 12 * 3600)
+    monkeypatch.setattr(mod.time, "time", lambda: base_noon_utc)
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    txl = endpoint("465", code="TXL", name="Berlin")
+    add = endpoint("1011", code="ADD", name="Addis Ababa")
+    bgf = endpoint("807", code="BGF", name="Bangui")
+    reg.record("23099659", "21-400-3", "MC-21-400", txl, add, source="game", profit_per_day=900_000)
+    reg.record("24008910", "21-400-6", "MC-21-400", txl, bgf, source="game", profit_per_day=900_000)
+
+    store = BoostTempRerouteStore(data_dir=tmp_path)
+    store.save_plan({
+        "enabled": True,
+        "trigger_mode": "always",
+        "min_boost_remaining_hours": 2.0,
+        "max_swaps_per_cycle": 2,
+        "max_route_fee_usd": 1_500_000,
+        "min_net_profit_after_fees_usd": 100_000,
+    })
+
+    save_profitability_report({
+        "checked_at": base_noon_utc,
+        "blocked_aircraft": [
+            {"aircraft_id": "23099659", "registration": "21-400-3", "model": "MC-21-400", "reason": "demanda_esgotada"},
+            {"aircraft_id": "24008910", "registration": "21-400-6", "model": "MC-21-400", "reason": "demanda_esgotada"},
+        ],
+    }, data_dir=tmp_path)
+
+    monkeypatch.setattr(mod, "load_market", lambda: [{
+        "id": "10", "name": "MC-21-400", "speed": 870, "fuel": 19, "capacity": 230, "range": 5500, "runway": 5000,
+    }])
+    monkeypatch.setattr(mod, "HubRegistry", lambda: SimpleNamespace(
+        snapshot=lambda: {"hubs": [{"id": "465", "code": "TXL"}]}
+    ))
+    # Search returns ADD (higher daily demand, just vacated by 21-400-3!) plus FNA and HTN.
+    monkeypatch.setattr(fleet_mod, "search_routes", lambda bot, hid, dist, rwy: [
+        RouteCandidate("1011", "Addis Ababa", 5300.0, 2900, 900, 400, 12000, code="ADD"),
+        RouteCandidate("970", "Freetown", 5200.0, 2200, 600, 250, 10500, code="FNA"),
+        RouteCandidate("3968", "Hotan", 5100.0, 2100, 550, 220, 10500, code="HTN"),
+    ])
+
+    live_map = {
+        "23099659": LiveRoute("8001", False, ("TXL", "ADD"), True, ""),
+        "24008910": LiveRoute("8002", False, ("TXL", "BGF"), True, ""),
+    }
+    monkeypatch.setattr(mod, "_live_route", lambda bot, aid: live_map[aid])
+    picked: list[tuple[str, str]] = []
+
+    def fake_swap(bot, registry, row, origin, destination, **kwargs):
+        picked.append((row["registration"], destination["code"]))
+        registry.record(row["aircraft_id"], row["registration"], row["model"], origin, destination, source="redirecionamento")
+        return "trocada", 220_000
+
+    monkeypatch.setattr(mod, "swap_aircraft_route", fake_swap)
+
+    bot = _FakeBot(boost_text="4x Speed active:08:00:00")
+    out = run_boost_temp_reroute_cycle(bot, reg, data_dir=tmp_path)
+    assert out["swapped"] == 2
+    assert {dest for _, dest in picked} == {"FNA", "HTN"}
+    # Crucially: 21-400-6 did NOT move onto ADD (the exhausted route just vacated by 21-400-3)!
+    assert all(dest != "ADD" for _, dest in picked)

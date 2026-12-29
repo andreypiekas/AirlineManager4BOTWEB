@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Modo Padrão (Até Reset 00:00 UTC) vs. Apenas Boost 4x e Proteção de Rotas Reservadas (`boost_temp_reroute.py`)
+
+- **Validação ao vivo prévia (`19h06–19h09`):** 10/10 trocas temporárias executadas ao vivo no Raspberry Pi (`PP-314` lucro est. `US$ 6,68M` + 9× `MC-21-400` `US$ 1,35M–2,48M`). Identificado que `21-400-6` ocupou `TXL ↔ ADD` recém-desocupada por `21-400-3` com demanda zerada.
+- **Implementação (`src/boost_temp_reroute.py`, `src/reroute.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229b`, `tests/test_boost_temp_reroute.py`):**
+  - Seletor **`trigger_mode`** na seção **`4D · Troca Temporária de Rota Sem Demanda`**: **`always`** (Padrão — atua em `1x` ou `4x` sempre que esgotar demanda e restaura automaticamente no reset diário das **`00:00 UTC`**) ou **`boost_4x_only`** (apenas durante Boost 4x, restaurando ao fim do boost).
+  - Reserva automática de rotas originais (`_reserved_original_keys`) impedindo outra aeronave de assumir uma rota recém-esgotada/reservada; rótulos IATA limpos (`ORIG ↔ DEST`) nos logs/UI e eliminação de mensagem/notificação duplicada (`Duplicidade resolvida`).
+- Validado com 2 novos testes em `tests/test_boost_temp_reroute.py` + suíte completa de decolagem/automação, `node --check`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado em `codex/autonomia-a0-a1-20261122`; aguardando autorização do operador para sincronizar na `main` e implantar no Raspberry Pi.
+
 ## 2026-12-29 — Correção de `Airport` em `boost_temp_reroute.py` e Janela de `600s` em `route_list_dispatch()`
 
 - **Diagnóstico ao vivo (`18h51–18h54`):** (1) `_resolve_endpoint_with_id()` lia `cat.name` no dataclass `airport_catalog.Airport` (que tem apenas `game_id`, `iata`, `icao`), disparando `AttributeError` ao avaliar a troca temporária no Boost 4x; (2) no despacho individual (`route_list_dispatch`), após confirmar várias decolagens consecutivas na página 3 sem falsos descartes, o limite `max_age_seconds=180` expirava no 3º minuto do próprio loop e pulava as aeronaves das páginas 4–7.

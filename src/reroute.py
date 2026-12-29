@@ -339,8 +339,10 @@ def _resolve(bot, registry, job, *, poll=False) -> str:
         bot.spent(job["fee"], invest=True)
         bot.count("routes")
         summary = f"{job['registration']} mudou para {job['origin']['code']}–{job['destination']['code']} (taxa ${fmt(job['fee'])})."
-        log.info("Duplicidade resolvida: %s", summary)
-        bot.notify(f"🛫 <b>Rota alterada</b>: {esc(summary)}", category="routes")
+        prefix = str(job.get("log_prefix") or "Duplicidade resolvida")
+        log.info("%s: %s", prefix, summary)
+        if not job.get("suppress_notify"):
+            bot.notify(f"🛫 <b>Rota alterada</b>: {esc(summary)}", category="routes")
         return "trocada"
 
     if live and old_route(live):
@@ -474,6 +476,8 @@ def swap_aircraft_route(
     max_fee_usd: int = 0,
     min_cash_reserve_usd: int | None = None,
     allow_duplicates: bool = False,
+    log_prefix: str = "Troca de rota",
+    suppress_notify: bool = True,
 ) -> tuple[str, int]:
     """Safely ground and replace an aircraft's direct route (used for temporary boost swaps & restores).
 
@@ -521,6 +525,8 @@ def swap_aircraft_route(
         destination=destination,
         profit=profit,
         fee=fee,
+        log_prefix=log_prefix,
+        suppress_notify=suppress_notify,
     )
     _save_job(job, "grounding")
     registry.invalidate_fleet_coverage()

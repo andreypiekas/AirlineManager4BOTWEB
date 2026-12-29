@@ -78,7 +78,8 @@ return chunks.join(' | ').slice(0, 600);
 
 DEFAULT_PLAN: dict[str, Any] = {
     "enabled": False,
-    "only_during_4x_boost": True,
+    "trigger_mode": "always",  # "always" (restore at 00:00 UTC daily reset) | "boost_4x_only" (restore when 4x ends)
+    "only_during_4x_boost": False,
     "min_boost_remaining_hours": 2.0,
     "max_swaps_per_cycle": 3,
     "max_active_temp_routes": 30,
@@ -87,6 +88,17 @@ DEFAULT_PLAN: dict[str, Any] = {
     "min_cash_reserve_usd": 50_000_000,
     "notify_telegram": True,
 }
+
+
+def next_utc_midnight(now: float | None = None) -> float:
+    """Return the epoch timestamp of the next AM4 daily demand reset (00:00 UTC)."""
+    ts = time.time() if now is None else float(now)
+    return float(((int(ts) // 86400) + 1) * 86400)
+
+
+def seconds_until_utc_midnight(now: float | None = None) -> int:
+    ts = time.time() if now is None else float(now)
+    return max(0, int(round(next_utc_midnight(ts) - ts)))
 
 
 def parse_speed_boost_text(text: str, *, now: float | None = None) -> dict[str, Any]:
@@ -141,9 +153,17 @@ def _clamp_float(value: Any, low: float, high: float, default: float) -> float:
 
 def normalize_plan(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     src = dict(raw) if isinstance(raw, Mapping) else {}
+    raw_mode = str(src.get("trigger_mode") or "").strip().lower()
+    if raw_mode in ("always", "boost_4x_only"):
+        mode = raw_mode
+    elif "only_during_4x_boost" in src:
+        mode = "boost_4x_only" if bool(src.get("only_during_4x_boost")) else "always"
+    else:
+        mode = str(DEFAULT_PLAN["trigger_mode"])
     return {
         "enabled": bool(src.get("enabled", DEFAULT_PLAN["enabled"])),
-        "only_during_4x_boost": bool(src.get("only_during_4x_boost", DEFAULT_PLAN["only_during_4x_boost"])),
+        "trigger_mode": mode,
+        "only_during_4x_boost": mode == "boost_4x_only",
         "min_boost_remaining_hours": _clamp_float(
             src.get("min_boost_remaining_hours"), 0.5, 48.0, float(DEFAULT_PLAN["min_boost_remaining_hours"])
         ),
@@ -283,6 +303,9 @@ class BoostTempRerouteStore:
         with _LOCK:
             state = self.load()
             merged = {**state["plan"], **dict(payload)}
+            # Keep trigger_mode and only_during_4x_boost consistent when caller sends only one of them.
+            if "trigger_mode" not in payload and "only_during_4x_boost" in payload:
+                merged["trigger_mode"] = "boost_4x_only" if bool(payload["only_during_4x_boost"]) else "always"
             state["plan"] = normalize_plan(merged)
             self._save(state)
             return state["plan"]
@@ -365,6 +388,7 @@ class BoostTempRerouteStore:
 
     def report(self) -> dict[str, Any]:
         state = self.load()
+        now = time.time()
         active_list = sorted(
             state["active_swaps"].values(),
             key=lambda r: float(r.get("swapped_at") or 0.0),
@@ -377,6 +401,8 @@ class BoostTempRerouteStore:
             "history": list(reversed(state["history"][-20:])),
             "last_boost": state["last_boost"],
             "last_run": state["last_run"],
+            "next_utc_reset_at": next_utc_midnight(now),
+            "seconds_until_utc_reset": seconds_until_utc_midnight(now),
         }
 
 
@@ -409,12 +435,42 @@ def _estimate_route_fee_usd(distance_km: float) -> int:
 def _should_restore(entry: Mapping[str, Any], boost: Mapping[str, Any], now: float) -> bool:
     if entry.get("restore_requested"):
         return True
-    if entry.get("only_during_4x_boost", True) and not boost.get("active"):
+    entry_mode = str(entry.get("trigger_mode") or ("boost_4x_only" if entry.get("only_during_4x_boost", True) else "always"))
+    if entry_mode == "boost_4x_only" and not boost.get("active"):
         return True
-    boost_ends_at = float(entry.get("boost_ends_at") or 0.0)
-    if boost_ends_at > 0 and now >= boost_ends_at:
+    restore_at = float(entry.get("restore_at") or entry.get("boost_ends_at") or 0.0)
+    if restore_at > 0 and now >= restore_at:
         return True
     return False
+
+
+def _route_label(origin: Mapping[str, Any], destination: Mapping[str, Any]) -> str:
+    oc = str(origin.get("code") or origin.get("id") or "?").strip().upper()
+    dc = str(destination.get("code") or destination.get("id") or "?").strip().upper()
+    return f"{oc} ↔ {dc}"
+
+
+def _reserved_original_keys(active_swaps: Mapping[str, Mapping[str, Any]],
+                            blocked_list: list[dict[str, Any]]) -> set[str]:
+    """Protect every active swap's original route (and recently exhausted routes) from being picked by another plane."""
+    keys: set[str] = set()
+    for entry in active_swaps.values():
+        rk = str(entry.get("original_route_key") or "").strip()
+        if rk:
+            keys.add(rk)
+        oo = entry.get("original_origin")
+        od = entry.get("original_destination")
+        if isinstance(oo, Mapping) and isinstance(od, Mapping):
+            rk2 = route_key(oo, od)
+            if rk2:
+                keys.add(rk2)
+            if oo.get("code") and od.get("code"):
+                keys.add(route_key(endpoint(code=oo["code"]), endpoint(code=od["code"])))
+    for row in blocked_list:
+        rk = str(row.get("route") or "").strip()
+        if rk:
+            keys.add(rk)
+    return keys
 
 
 def _restore_due_temp_routes(
@@ -430,6 +486,7 @@ def _restore_due_temp_routes(
     state = store.load()
     active = state["active_swaps"]
     restored = 0
+    restored_ids: set[str] = set()
     waiting_landing = 0
     waiting_hub = 0
     max_restores = max(5, int(plan.get("max_swaps_per_cycle") or 3))
@@ -453,6 +510,7 @@ def _restore_due_temp_routes(
             log.info("Troca temporária: %s já está de volta na rota original %s.",
                      entry.get("registration") or aid, entry.get("original_route_key"))
             restored += 1
+            restored_ids.add(str(aid))
             continue
         if not live.landed or live.paused:
             waiting_landing += 1
@@ -491,10 +549,13 @@ def _restore_due_temp_routes(
             allow_duplicates=False,
         )
         if status == "trocada":
-            store.complete_restore(aid, reason="boost_encerrado", fee_usd=fee)
+            reason = "reset_demanda_utc" if entry.get("trigger_mode") == "always" else "boost_encerrado"
+            store.complete_restore(aid, reason=reason, fee_usd=fee)
             restored += 1
+            restored_ids.add(str(aid))
             reg = entry.get("registration") or aid
-            msg = f"{reg} voltou para a rota original {entry.get('original_route_key')} (taxa ${fmt(fee)})."
+            label = entry.get("original_route_label") or entry.get("original_route_key")
+            msg = f"{reg} voltou para a rota original {label} (taxa ${fmt(fee)})."
             log.info("Troca temporária restaurada: %s", msg)
             if plan.get("notify_telegram", True):
                 bot.notify(f"🔄 <b>Rota original restaurada</b>: {esc(msg)}", category="routes")
@@ -507,7 +568,12 @@ def _restore_due_temp_routes(
             log.warning("Troca temporária: restauração de %s adiada (%s).",
                         entry.get("registration") or aid, status)
 
-    return {"restored": restored, "waiting_landing": waiting_landing, "waiting_hub": waiting_hub}
+    return {
+        "restored": restored,
+        "restored_ids": sorted(restored_ids),
+        "waiting_landing": waiting_landing,
+        "waiting_hub": waiting_hub,
+    }
 
 
 def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None) -> dict[str, Any]:
@@ -534,13 +600,37 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
         store.record_last_run(summary)
         return summary
 
-    if plan["only_during_4x_boost"]:
-        min_sec = int(float(plan["min_boost_remaining_hours"]) * 3600)
+    trigger_mode = str(plan.get("trigger_mode") or "always")
+    min_sec = int(float(plan["min_boost_remaining_hours"]) * 3600)
+    utc_reset_at = next_utc_midnight(now)
+    utc_remaining_sec = max(0, int(round(utc_reset_at - now)))
+
+    if trigger_mode == "boost_4x_only":
         if not boost["active"] or boost["remaining_seconds"] < min_sec:
             reason = "boost_4x_inativo" if not boost["active"] else "boost_4x_tempo_insuficiente"
             summary = {"at": now, "state": reason, "boost": boost, **restore_stats, "swapped": 0}
             store.record_last_run(summary)
             return summary
+        window_remaining_hours = boost["remaining_seconds"] / 3600.0
+        effective_speed_mult = 4.0
+        restore_at = now + boost["remaining_seconds"]
+        window_label = "boost 4x"
+    else:
+        # Standard ("always") mode: swap whenever demand is exhausted and restore at 00:00 UTC daily reset.
+        if utc_remaining_sec < min_sec:
+            summary = {"at": now, "state": "reset_utc_proximo", "boost": boost, **restore_stats, "swapped": 0}
+            store.record_last_run(summary)
+            return summary
+        window_remaining_hours = utc_remaining_sec / 3600.0
+        if boost["active"] and boost["remaining_seconds"] > 0:
+            boost_overlap_h = min(window_remaining_hours, boost["remaining_seconds"] / 3600.0)
+            normal_rest_h = max(0.0, window_remaining_hours - boost_overlap_h)
+            effective_speed_mult = (boost_overlap_h * 4.0 + normal_rest_h * 1.0) / window_remaining_hours
+            window_label = "até 00:00 UTC (com 4x)"
+        else:
+            effective_speed_mult = 1.0
+            window_label = "até 00:00 UTC"
+        restore_at = utc_reset_at
 
     if has_pending_reroute():
         summary = {"at": now, "state": "troca_pendente", "boost": boost, **restore_stats, "swapped": 0}
@@ -555,11 +645,21 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
         return summary
 
     prof = load_profitability_report(data_dir=data_dir)
+    prof_checked_at = float(prof.get("checked_at") or 0.0)
+    # Never act on a stale profitability report from a previous UTC day or >15 min ago
+    # (prevents immediately re-swapping a route whose demand just reset at 00:00 UTC).
+    if prof_checked_at <= 0 or int(prof_checked_at // 86400) != int(now // 86400) or (now - prof_checked_at) > 900:
+        summary = {"at": now, "state": "relatorio_demanda_desatualizado", "boost": boost, **restore_stats, "swapped": 0}
+        store.record_last_run(summary)
+        return summary
+
+    just_restored = set(restore_stats.get("restored_ids") or ())
     blocked_list = [
         row for row in (prof.get("blocked_aircraft") or [])
         if isinstance(row, dict)
         and str(row.get("reason") or "") in ("demanda_esgotada", "demanda_nao_cobre_custos")
         and str(row.get("aircraft_id") or "") not in active_swaps
+        and str(row.get("aircraft_id") or "") not in just_restored
     ]
     if not blocked_list:
         summary = {"at": now, "state": "sem_aeronaves_retidas", "boost": boost, **restore_stats, "swapped": 0}
@@ -598,10 +698,7 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                 if h.get("code"):
                     hub_code_to_id[str(h["code"]).upper()] = str(hid)
 
-    remaining_boost_hours = (
-        boost["remaining_seconds"] / 3600.0 if boost["active"] else float(plan["min_boost_remaining_hours"])
-    )
-    speed_mult = 4.0 if boost["active"] else 1.0
+    reserved_keys = _reserved_original_keys(active_swaps, blocked_list)
     max_swaps = int(plan["max_swaps_per_cycle"])
     swapped = 0
     skipped = 0
@@ -663,7 +760,12 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                     continue
                 if cand.event_demand_boosted:
                     continue
-                if registry.is_occupied(orig_origin, endpoint(cand.arr_id, code=cand.code), aid):
+                cand_ep = endpoint(cand.arr_id, code=cand.code)
+                if registry.is_occupied(orig_origin, cand_ep, aid):
+                    continue
+                cand_rk_id = route_key(orig_origin, cand_ep)
+                cand_rk_code = route_key(endpoint(code=orig_origin["code"]), endpoint(code=cand.code))
+                if cand_rk_id in reserved_keys or cand_rk_code in reserved_keys:
                     continue
                 candidates.append(cand)
             if candidates:
@@ -695,13 +797,13 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                 seats_capacity=seats,
                 fuel_lbs_per_km=float(model["fuel"]),
                 demand_yjf=(cand.y, cand.j, cand.f),
-                remaining_boost_hours=remaining_boost_hours,
+                remaining_boost_hours=window_remaining_hours,
                 estimated_route_fee_usd=est_fee,
                 fuel_price_per_1000=fuel_price,
                 co2_price_per_1000=co2_price,
                 load_factor=float(bot.load_factor()),
                 mode=getattr(bot, "mode", EASY),
-                speed_multiplier=speed_mult,
+                speed_multiplier=effective_speed_mult,
                 min_net_profit_after_fees_usd=int(plan["min_net_profit_after_fees_usd"]),
             )
             if proj["profitable"]:
@@ -715,14 +817,17 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
 
         cand, econ = chosen
         temp_dest = endpoint(cand.arr_id, code=cand.code, name=cand.name)
-        orig_rk = route_key(orig_origin, orig_dest) or f"{orig_origin['code']} ↔ {orig_dest['code']}"
-        temp_rk = route_key(orig_origin, temp_dest) or f"{orig_origin['code']} ↔ {temp_dest['code']}"
+        orig_rk = route_key(orig_origin, orig_dest) or _route_label(orig_origin, orig_dest)
+        temp_rk = route_key(orig_origin, temp_dest) or _route_label(orig_origin, temp_dest)
+        orig_label = _route_label(orig_origin, orig_dest)
+        temp_label = _route_label(orig_origin, temp_dest)
 
         if getattr(bot, "dry_run", False):
             log.info(
-                "[SIMULAÇÃO] Troca temporária (boost 4x): trocaria %s de %s para %s "
+                "[SIMULAÇÃO] Troca temporária (%s): trocaria %s de %s para %s "
                 "(lucro líq. est. após taxas ida+volta: $%s em %.1fh).",
-                reg, orig_rk, temp_rk, fmt(int(chosen_proj["net_profit_after_fees_usd"])), remaining_boost_hours,
+                window_label, reg, orig_label, temp_label,
+                fmt(int(chosen_proj["net_profit_after_fees_usd"])), window_remaining_hours,
             )
             swapped += 1
             continue
@@ -748,9 +853,12 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                 bot.config.get_int("settings", "cash_reserve", 100_000),
             ),
             allow_duplicates=False,
+            log_prefix="Troca temporária",
+            suppress_notify=True,
         )
         if status == "trocada":
-            boost_ends_at = now + (boost["remaining_seconds"] if boost["active"] else remaining_boost_hours * 3600.0)
+            reserved_keys.add(orig_rk)
+            reserved_keys.add(route_key(endpoint(code=orig_origin["code"]), endpoint(code=orig_dest["code"])))
             store.record_active_swap({
                 "aircraft_id": aid,
                 "registration": reg,
@@ -758,27 +866,31 @@ def run_boost_temp_reroute_cycle(bot, registry, *, data_dir: Path | None = None)
                 "original_origin": orig_origin,
                 "original_destination": orig_dest,
                 "original_route_key": orig_rk,
+                "original_route_label": orig_label,
                 "original_profit_per_day": rel.get("profit_per_day"),
                 "temp_origin": orig_origin,
                 "temp_destination": temp_dest,
                 "temp_route_key": temp_rk,
+                "temp_route_label": temp_label,
                 "outgoing_fee_usd": fee,
                 "projected_net_usd": round(chosen_proj["net_profit_after_fees_usd"]),
-                "only_during_4x_boost": bool(plan["only_during_4x_boost"]),
+                "trigger_mode": trigger_mode,
+                "only_during_4x_boost": trigger_mode == "boost_4x_only",
                 "swapped_at": now,
-                "boost_ends_at": boost_ends_at,
+                "restore_at": restore_at,
+                "boost_ends_at": restore_at,
                 "restore_requested": False,
                 "restore_attempts": 0,
-                "status": "ativa_em_boost",
+                "status": "ativa_ate_reset_utc" if trigger_mode == "always" else "ativa_em_boost",
             })
             swapped += 1
             msg = (
-                f"{reg} ({model_name}) movida temporariamente de {orig_rk} para {temp_rk} "
-                f"(taxa ${fmt(fee)}, lucro líq. est. ${fmt(int(chosen_proj['net_profit_after_fees_usd']))} no boost 4x)."
+                f"{reg} ({model_name}) movida temporariamente de {orig_label} para {temp_label} "
+                f"(taxa ${fmt(fee)}, lucro líq. est. ${fmt(int(chosen_proj['net_profit_after_fees_usd']))} {window_label})."
             )
             log.info("Troca temporária ativada: %s", msg)
             if plan.get("notify_telegram", True):
-                bot.notify(f"🔀 <b>Rota temporária (Boost 4x)</b>: {esc(msg)}", category="routes")
+                bot.notify(f"🔀 <b>Rota temporária ({esc(window_label)})</b>: {esc(msg)}", category="routes")
         else:
             skipped += 1
             log.info("Troca temporária ignorada para %s: %s.", reg, status)

@@ -1,5 +1,16 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Modo Padrão (Até Reset 00:00 UTC) vs. Apenas Boost 4x + Proteção de Rotas Reservadas na Troca Temporária
+
+- **Solicitação do operador + melhoria detectada nos logs ao vivo (`19h06–19h09`):**
+  - Nos logs das `19h06–19h09`, o bot executou **10/10 trocas temporárias reais** com sucesso no Boost 4x (`PP-314` lucro est. `US$ 6,68M`, 9× `MC-21-400` lucro est. `US$ 1,35M–2,48M` cada), mas evidenciou dois pontos de melhoria: (a) uma aeronave (`21-400-6`) acabou assumindo `TXL ↔ ADD` logo após `21-400-3` desocupá-la por demanda zerada; (b) o usuário pediu que a troca temporária possa funcionar **por padrão sempre que a demanda esgotar** (restaurando automaticamente no reset diário das **`00:00 UTC`**) ou opcionalmente **apenas durante o Boost 4x**.
+- **Implementação (`src/boost_temp_reroute.py`, `src/reroute.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229b`, `tests/test_boost_temp_reroute.py`):**
+  - Adicionado seletor **`trigger_mode`**:
+    - **`always` (Padrão):** atua sempre que a demanda da rota esgotar (em `1x` ou `4x`), projeta lucro exato até `00:00 UTC` (combinando horas em `4x` + horas em `1x` se houver boost parcial) e restaura automaticamente a rota original logo após o reset diário das `00:00 UTC`.
+    - **`boost_4x_only`:** atua apenas durante o Boost 4x ativo e restaura ao término do boost.
+  - **Proteção de rotas originais reservadas (`_reserved_original_keys`):** nenhuma aeronave em troca temporária pode ocupar a rota original reservada por outra aeronave que saiu por demanda zerada.
+  - **Legibilidade:** rótulos IATA limpos (`TXL ↔ ADD → TXL ↔ FNA`) nos logs, Telegram e tabela do painel web, sem a mensagem confusa `Duplicidade resolvida` nem notificação duplicada em `swap_aircraft_route()`, além do badge ao vivo **`Reset demanda (00:00 UTC)`** na seção **`4D`**.
+
 ## 2026-12-29 — Correção de `Airport` em `boost_temp_reroute.py` + Janela de `600s` no Despacho Individual (`routes_list_depart.py`)
 
 - **Causas raiz comprovadas ao vivo no Raspberry Pi (`18h51–18h54`):**
