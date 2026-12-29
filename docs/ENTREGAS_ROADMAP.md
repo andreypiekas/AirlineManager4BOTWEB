@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Restauração de `#flightInfo` e Uso Direto de `#listDepartAll` Sem `hideAllWhenClick()`
+
+- **Diagnóstico ao vivo (`17h39–17h50` + DOM capturado):** abrir `routes_main.php` via `#mapRoutes` acionava `hideAllWhenClick()` ocultando `#flightInfo`, o que fazia `is_displayed()` em `#listDepartAll//button` retornar `False` e deixava dezenas de aviões pousados sem despacho (`31 pousadas, botão geral inativo`).
+- **Implementação (`src/bot.py`, `tests/test_multi_batch_depart.py`):** em `modo=geral`, `_depart_all()` agora evita abrir `routes_main.php` antes da barra lateral, restaura `#flightInfo`/`#flightInfoSecContainer` + aba `Landed` + `#listDepartAll` e aceita o botão nativo habilitado cujo `onclick` contém `route_depart.php` + `mode=all` mesmo durante ocultação CSS da barra lateral (clicado com segurança via `click_element()`).
+- Validado com `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+
 ## 2026-12-29 — Decolagem Geral via Botão Global `#listDepartAll` (aba `Landed`) e Espera por Estabilização de Lote
 
 - **Diagnóstico ao vivo no Raspberry Pi (`17h03–17h23`):** `#departAll` dentro de `routes_main.php` lançava apenas 1–2 aeronaves por clique (limitado às pousadas da página 1) e travava com ~80 pousadas nas páginas 2–15; `#listDepartAll` não entrava em ação porque `#popup` seguia aberto e a barra lateral não estava na aba `Landed`.

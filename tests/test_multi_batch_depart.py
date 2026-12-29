@@ -11,17 +11,21 @@ from test_routes_list_depart import native_row
 
 
 class _Btn:
-    def __init__(self, kind: str, *, ready: bool = True):
+    def __init__(self, kind: str, *, ready: bool = True, displayed: bool | None = None, onclick: str = ""):
         self.kind = kind
         self.ready = ready
+        self.displayed = ready if displayed is None else displayed
+        self.onclick = onclick
 
     def is_displayed(self):
-        return self.ready
+        return self.displayed
 
     def is_enabled(self):
         return self.ready
 
     def get_attribute(self, key):
+        if key == "onclick":
+            return self.onclick
         return "" if self.ready else "not-active"
 
 
@@ -114,6 +118,33 @@ def test_depart_all_prefers_sidebar_global_depart_for_80_landed_aircraft(tmp_pat
     summary = reg.snapshot()["last_dispatch"]
     assert summary["status"] == "decolagem_geral_concluida"
     assert summary["departed"] == 80
+
+
+def test_depart_all_uses_hidden_sidebar_button_with_verified_mode_all_onclick(tmp_path, monkeypatch):
+    import bot as module
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    monkeypatch.setattr(module, "RouteRegistry", lambda: reg)
+    fake = _BatchBot(landed=60, inflight=200, popup_batch=0, sidebar_batch=20, sidebar_ready=True)
+    orig_find = fake._find
+
+    def hidden_sidebar_find(key, timeout=5):
+        if key == "depart_all_sidebar" and fake.landed > 0:
+            return _Btn(
+                "sidebar",
+                ready=True,
+                displayed=False,
+                onclick="depAllAirc = true;Ajax('route_depart.php?mode=all&ids=x','runme',this); ",
+            )
+        return orig_find(key, timeout=timeout)
+
+    fake._find = hidden_sidebar_find
+    Bot._depart_all(fake)
+
+    assert fake.clicks == ["sidebar", "sidebar", "sidebar"]
+    assert fake.landed == 0
+    assert fake.inflight == 260
+    assert reg.snapshot()["last_dispatch"]["status"] == "decolagem_geral_concluida"
 
 
 def test_depart_all_falls_back_to_popup_routes_when_sidebar_unavailable(tmp_path, monkeypatch):

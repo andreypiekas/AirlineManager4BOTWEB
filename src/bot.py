@@ -139,12 +139,13 @@ def _read_bulk_depart_state(bot) -> Optional[dict]:
     }
 
 
-def _is_depart_button_ready(button) -> bool:
+def _is_depart_button_ready(button, *, allow_hidden: bool = False) -> bool:
     if button is None:
         return False
     try:
+        displayed = True if allow_hidden else bool(button.is_displayed())
         return (
-            bool(button.is_displayed())
+            displayed
             and bool(button.is_enabled())
             and "not-active" not in (button.get_attribute("class") or "")
         )
@@ -155,8 +156,8 @@ def _is_depart_button_ready(button) -> bool:
 def _find_sidebar_depart_button(bot, *, activate_tab: bool = False):
     """Locate the global sidebar Depart-all button (#listDepartAll, route_depart.php?mode=all&ids=x).
 
-    When *activate_tab* is True, closes any modal popup and selects the sidebar 'Landed' tab so
-    #listDepartAll becomes visible and clickable regardless of which Routes page is open.
+    When *activate_tab* is True, closes any modal popup, restores #flightInfo if hidden by
+    AM4's hideAllWhenClick(), and selects the sidebar 'Landed' tab so #listDepartAll is ready.
     """
     if activate_tab:
         close_fn = getattr(bot, "close_popup", None)
@@ -170,12 +171,18 @@ def _find_sidebar_depart_button(bot, *, activate_tab: bool = False):
         js_fn = getattr(bot, "js", None)
         if callable(js_fn):
             try:
-                clicked_tab = js_fn(
-                    "const btn = document.querySelector(\"#flightInfo [onclick*='showFlightStatusList'][onclick*='landed']\");"
-                    "if (btn) { btn.click(); return true; } return false;"
+                js_fn(
+                    "const info = document.getElementById('flightInfo');"
+                    "if (info) { info.style.display = 'block'; }"
+                    "const sec = document.getElementById('flightInfoSecContainer');"
+                    "if (sec) { sec.style.display = 'block'; }"
+                    "const tab = document.querySelector(\"#flightInfo [onclick*='showFlightStatusList'][onclick*='landed']\");"
+                    "if (tab) { tab.click(); }"
+                    "const box = document.getElementById('listDepartAll');"
+                    "if (box && box.style.display === 'none') { box.style.display = ''; }"
+                    "return !!tab;"
                 )
-                if clicked_tab:
-                    bot._stop.wait(0.4)
+                bot._stop.wait(0.4)
             except WebDriverException:
                 pass
     try:
@@ -183,7 +190,20 @@ def _find_sidebar_depart_button(bot, *, activate_tab: bool = False):
     except KeyError:
         xpath = "//*[@id='listDepartAll']//button"
     btn = bot._find(xpath, timeout=2 if activate_tab else 1)
-    return btn if _is_depart_button_ready(btn) else None
+    if _is_depart_button_ready(btn, allow_hidden=False):
+        return btn
+    # On narrow/headless layouts #flightInfo can remain offscreen or CSS-hidden after
+    # hideAllWhenClick(), while the native #listDepartAll button still carries the exact
+    # onclick="depAllAirc = true;Ajax('route_depart.php?mode=all&ids=x','runme',this);"
+    # and click_element() safely invokes it.
+    if _is_depart_button_ready(btn, allow_hidden=True):
+        try:
+            onclick = str(btn.get_attribute("onclick") or "")
+        except WebDriverException:
+            onclick = ""
+        if "route_depart.php" in onclick and "mode=all" in onclick:
+            return btn
+    return None
 
 
 def _click_bulk_depart_batch(bot, button, state_before: Optional[dict]) -> tuple[Optional[dict], int]:
@@ -1666,9 +1686,14 @@ class Bot:
                 "Para impedir isso, ative Bloquear decolagens com rotas duplicadas.",
                 duplicates,
             )
-        self.open_popup("routes_main.php", "Routes", "nav_routes")
+        skip_unprofitable = self.config.get_bool("options", "skip_unprofitable_departures", False)
+        initial_state = _read_bulk_depart_state(self)
+        popup_still_open = False
+        if must_hold or skip_unprofitable or initial_state is None:
+            self.open_popup("routes_main.php", "Routes", "nav_routes")
+            popup_still_open = True
         profit_blocked: dict[str, str] = {}
-        if self.config.get_bool("options", "skip_unprofitable_departures", False):
+        if skip_unprofitable:
             from dispatch_profitability import evaluate_ready_departures
 
             prof = evaluate_ready_departures(self, registry)
@@ -1737,11 +1762,9 @@ class Bot:
         # across the entire fleet. Prefer #listDepartAll when landed aircraft exist in the
         # live DOM, falling back to #departAll if unavailable, and loop until all batches depart.
         max_batches = 25
-        initial_state = _read_bulk_depart_state(self)
         last_state = initial_state
         using_sidebar = False
         active_btn = None
-        popup_still_open = True
 
         if initial_state is not None and initial_state["landed"] > 0:
             if not self.dry_run:
@@ -1757,12 +1780,15 @@ class Bot:
                     if _is_depart_button_ready(cand):
                         active_btn = cand
             else:
-                cand = self._find(self._sel("depart_all"), timeout=5)
-                if _is_depart_button_ready(cand):
-                    active_btn = cand
-                else:
-                    active_btn = _find_sidebar_depart_button(self, activate_tab=False)
-        else:
+                active_btn = _find_sidebar_depart_button(self, activate_tab=False)
+                if active_btn is None:
+                    if not popup_still_open:
+                        self.open_popup("routes_main.php", "Routes", "nav_routes")
+                        popup_still_open = True
+                    cand = self._find(self._sel("depart_all"), timeout=5)
+                    if _is_depart_button_ready(cand):
+                        active_btn = cand
+        elif initial_state is None:
             cand = self._find(self._sel("depart_all"), timeout=5)
             if _is_depart_button_ready(cand):
                 active_btn = cand

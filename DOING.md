@@ -1,5 +1,15 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Correção da Visibilidade de `#flightInfo` / `#listDepartAll` após `hideAllWhenClick()`
+
+- **Causa raiz comprovada nos logs das `17h39–17h50` e no DOM capturado (`step_24.json` / `step_28.json`):**
+  - `_depart_all()` abria `routes_main.php` via `#mapRoutes` (`hideAllWhenClick(); menuFleet('Routes')`), cujo `hideAllWhenClick()` ocultava toda a barra lateral `#flightInfo` (`display: none`).
+  - Logo em seguida, `_find_sidebar_depart_button()` checava `button.is_displayed()` em `#listDepartAll//button` — que retornava `False` porque `#flightInfo` continuava oculto, fazendo o bot reportar `nenhuma decolagem disponível (31 pousadas, botão geral inativo)` sem clicar no botão global.
+- **Correções aplicadas (`src/bot.py`, `tests/test_multi_batch_depart.py`):**
+  - Em `modo=geral` (sem bloqueio de duplicidades nem filtro de demanda), `_depart_all()` não abre mais `routes_main.php` desnecessariamente antes da barra lateral.
+  - `_find_sidebar_depart_button(..., activate_tab=True)` agora restaura explicitamente `#flightInfo` e `#flightInfoSecContainer` (`display: block`), ativa a aba `Landed` e libera `#listDepartAll`; mesmo que CSS/animação ainda mantenha o elemento fora da tela, aceita o botão nativo habilitado quando o `onclick` contém `route_depart.php` + `mode=all` (e `click_element()` garante o clique via Selenium ou JS).
+- **Validação:** novo teste de regressão `test_depart_all_uses_hidden_sidebar_button_with_verified_mode_all_onclick` + suíte completa de decolagem/seletivo, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`.
+
 ## 2026-12-29 — Decolagem Geral Priorizando Botão Global da Barra Lateral (`#listDepartAll` / aba `Landed`) e Estabilização Completa de Lote
 
 - **Causa raiz comprovada nos logs reais do Raspberry Pi (`17h03–17h23`):**
