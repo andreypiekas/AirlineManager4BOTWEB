@@ -152,41 +152,71 @@ def _is_depart_button_ready(button) -> bool:
         return False
 
 
-def _find_sidebar_depart_button(bot):
+def _find_sidebar_depart_button(bot, *, activate_tab: bool = False):
+    """Locate the global sidebar Depart-all button (#listDepartAll, route_depart.php?mode=all&ids=x).
+
+    When *activate_tab* is True, closes any modal popup and selects the sidebar 'Landed' tab so
+    #listDepartAll becomes visible and clickable regardless of which Routes page is open.
+    """
+    if activate_tab:
+        close_fn = getattr(bot, "close_popup", None)
+        if callable(close_fn):
+            try:
+                close_fn(quiet=True)
+            except TypeError:
+                close_fn()
+            except WebDriverException:
+                pass
+        js_fn = getattr(bot, "js", None)
+        if callable(js_fn):
+            try:
+                clicked_tab = js_fn(
+                    "const btn = document.querySelector(\"#flightInfo [onclick*='showFlightStatusList'][onclick*='landed']\");"
+                    "if (btn) { btn.click(); return true; } return false;"
+                )
+                if clicked_tab:
+                    bot._stop.wait(0.4)
+            except WebDriverException:
+                pass
     try:
         xpath = bot._sel("depart_all_sidebar")
     except KeyError:
         xpath = "//*[@id='listDepartAll']//button"
-    btn = bot._find(xpath, timeout=1)
+    btn = bot._find(xpath, timeout=2 if activate_tab else 1)
     return btn if _is_depart_button_ready(btn) else None
 
 
 def _click_bulk_depart_batch(bot, button, state_before: Optional[dict]) -> tuple[Optional[dict], int]:
-    """Click a native bulk depart button and wait briefly for landed/inflight DOM progress."""
+    """Click a native bulk depart button and wait until the departure wave settles."""
     bot.click_element(button)
     if state_before is None:
         bot._stop.wait(2)
         return None, 0
     before_landed = state_before["landed"]
     before_inflight = state_before["inflight"]
-    deadline = time.time() + 6.0
+    started = time.time()
+    deadline = started + 12.0
+    no_progress_deadline = started + 5.0
     progressed = False
+    last_change_at = started
     latest = state_before
     while time.time() < deadline and not getattr(bot, "stopping", False):
         bot._stop.wait(0.5)
         cur = _read_bulk_depart_state(bot)
         if cur is None:
             continue
+        changed = cur["landed"] != latest["landed"] or cur["inflight"] != latest["inflight"]
         latest = cur
         if cur["landed"] < before_landed or cur["inflight"] > before_inflight:
             progressed = True
+        if changed:
+            last_change_at = time.time()
+        if cur["landed"] <= 0:
             break
-    if progressed and not getattr(bot, "stopping", False):
-        # Allow AM4's Ajax callback to finish updating all rows in #landedList / #routesContainer.
-        bot._stop.wait(1.0)
-        settled = _read_bulk_depart_state(bot)
-        if settled is not None:
-            latest = settled
+        if progressed and (time.time() - last_change_at) >= 1.5:
+            break
+        if not progressed and time.time() >= no_progress_deadline:
+            break
     departed = max(
         0,
         before_landed - latest["landed"],
@@ -1701,44 +1731,64 @@ class Bot:
                 self.close_popup()
             return
 
-        # AM4 caps each native bulk-depart click to one batch (e.g. up to 10-20 aircraft
-        # or the active Routes page). Loop safely while landed count strictly decreases,
-        # falling back to the sidebar Depart-all button (#listDepartAll) if #departAll
-        # stops progressing while landed aircraft remain.
+        # AM4's popup #departAll only dispatches the currently rendered page of routes.php
+        # (often just 1-2 planes when page 1 is mostly in-flight), whereas the sidebar
+        # #listDepartAll button (Landed tab) triggers route_depart.php?mode=all&ids=x
+        # across the entire fleet. Prefer #listDepartAll when landed aircraft exist in the
+        # live DOM, falling back to #departAll if unavailable, and loop until all batches depart.
         max_batches = 25
         initial_state = _read_bulk_depart_state(self)
         last_state = initial_state
-        button = self._find(self._sel("depart_all"), timeout=5)
-        button_ready = _is_depart_button_ready(button)
-        sidebar_btn = None
-        if not button_ready and initial_state is not None and initial_state["landed"] > 0:
-            sidebar_btn = _find_sidebar_depart_button(self)
+        using_sidebar = False
+        active_btn = None
+        popup_still_open = True
+
+        if initial_state is not None and initial_state["landed"] > 0:
+            if not self.dry_run:
+                sidebar_btn = _find_sidebar_depart_button(self, activate_tab=True)
+                popup_still_open = False
+                if sidebar_btn is not None:
+                    active_btn = sidebar_btn
+                    using_sidebar = True
+                else:
+                    self.open_popup("routes_main.php", "Routes", "nav_routes")
+                    popup_still_open = True
+                    cand = self._find(self._sel("depart_all"), timeout=5)
+                    if _is_depart_button_ready(cand):
+                        active_btn = cand
+            else:
+                cand = self._find(self._sel("depart_all"), timeout=5)
+                if _is_depart_button_ready(cand):
+                    active_btn = cand
+                else:
+                    active_btn = _find_sidebar_depart_button(self, activate_tab=False)
+        else:
+            cand = self._find(self._sel("depart_all"), timeout=5)
+            if _is_depart_button_ready(cand):
+                active_btn = cand
 
         dispatch_status = "sem_aeronaves_prontas"
         batches_sent = 0
         total_departed = 0
-        used_sidebar_fallback = False
+        tried_fallback = False
 
-        if not button_ready and sidebar_btn is None:
-            if button is None:
-                log_flights.info("Diagnóstico de decolagem: nenhuma aeronave pronta (botão geral ausente).")
+        if active_btn is None:
+            if initial_state is not None and initial_state["landed"] > 0:
+                log_flights.info("Diagnóstico de decolagem: nenhuma decolagem disponível (%d pousadas, botão geral inativo).", initial_state["landed"])
+                self._last_depart_remaining_landed = initial_state["landed"]
             else:
                 log_flights.info("Diagnóstico de decolagem: nenhuma decolagem disponível (botão geral inativo).")
-            if initial_state is not None:
-                self._last_depart_remaining_landed = initial_state["landed"]
         elif self.dry_run:
             dispatch_status = "simulacao_geral"
             log_flights.info("Diagnóstico de decolagem: [SIMULAÇÃO] botão geral disponível; nenhuma ordem enviada.")
         else:
-            active_btn = button if button_ready else sidebar_btn
-            if not button_ready and sidebar_btn is not None:
-                used_sidebar_fallback = True
             while active_btn is not None and batches_sent < max_batches and not getattr(self, "stopping", False):
                 self.pause()
                 # Re-read the flag immediately before triggering the irreversible action.
                 if self.dry_run:
                     log_flights.info("[SIMULAÇÃO] Decolagem cancelada; o modo simulação está ativo.")
-                    self.close_popup()
+                    if popup_still_open:
+                        self.close_popup()
                     return
                 state_after, batch_departed = _click_bulk_depart_batch(self, active_btn, last_state)
                 batches_sent += 1
@@ -1753,17 +1803,33 @@ class Bot:
                 if remaining <= 0:
                     break
                 if batch_departed <= 0:
-                    if not used_sidebar_fallback:
-                        alt = _find_sidebar_depart_button(self)
-                        if alt is not None:
-                            used_sidebar_fallback = True
-                            log_flights.info(
-                                "Diagnóstico de decolagem: %d aeronave(s) ainda pousadas após #departAll; "
-                                "tentando botão geral da barra lateral.",
-                                remaining,
-                            )
-                            active_btn = alt
-                            continue
+                    if not tried_fallback:
+                        tried_fallback = True
+                        if using_sidebar:
+                            self.open_popup("routes_main.php", "Routes", "nav_routes")
+                            popup_still_open = True
+                            alt = self._find(self._sel("depart_all"), timeout=3)
+                            if _is_depart_button_ready(alt):
+                                using_sidebar = False
+                                active_btn = alt
+                                log_flights.info(
+                                    "Diagnóstico de decolagem: %d aeronave(s) ainda pousadas após barra lateral; "
+                                    "tentando #departAll em Routes.",
+                                    remaining,
+                                )
+                                continue
+                        else:
+                            alt = _find_sidebar_depart_button(self, activate_tab=True)
+                            popup_still_open = False
+                            if alt is not None:
+                                using_sidebar = True
+                                active_btn = alt
+                                log_flights.info(
+                                    "Diagnóstico de decolagem: %d aeronave(s) ainda pousadas após #departAll; "
+                                    "tentando botão geral da barra lateral.",
+                                    remaining,
+                                )
+                                continue
                     log_flights.warning(
                         "Diagnóstico de decolagem: %d aeronave(s) permanecem pousadas sem avanço após "
                         "%d lote(s) (possível falta de combustível, CO₂, manutenção ou retenção do jogo).",
@@ -1771,27 +1837,32 @@ class Bot:
                     )
                     break
                 log_flights.info(
-                    "Diagnóstico de decolagem: lote %d enviado (%d decolaram; %d ainda pousadas) — "
-                    "carregando próximo lote.",
-                    batches_sent, batch_departed, remaining,
+                    "Diagnóstico de decolagem: lote %d enviado via %s (%d decolaram; %d ainda pousadas) — "
+                    "enviando próximo lote.",
+                    batches_sent, "barra lateral" if using_sidebar else "Routes",
+                    batch_departed, remaining,
                 )
-                # Refresh the Routes list so AM4 repopulates #departAll with the next ready batch.
-                ajax_fn = getattr(self, "ajax", None)
-                if not used_sidebar_fallback and callable(ajax_fn):
-                    try:
-                        ajax_fn("routes.php", "routeAction", timeout=10)
-                    except (TimeoutException, WebDriverException):
-                        pass
                 next_btn = None
-                if not used_sidebar_fallback:
+                if using_sidebar:
+                    next_btn = _find_sidebar_depart_button(self, activate_tab=False)
+                    if next_btn is None:
+                        next_btn = _find_sidebar_depart_button(self, activate_tab=True)
+                else:
+                    ajax_fn = getattr(self, "ajax", None)
+                    if callable(ajax_fn):
+                        try:
+                            ajax_fn("routes.php", "routeAction", timeout=10)
+                        except (TimeoutException, WebDriverException):
+                            pass
                     cand = self._find(self._sel("depart_all"), timeout=3)
                     if _is_depart_button_ready(cand):
                         next_btn = cand
-                if next_btn is None:
-                    alt = _find_sidebar_depart_button(self)
-                    if alt is not None:
-                        used_sidebar_fallback = True
-                        next_btn = alt
+                    if next_btn is None:
+                        alt = _find_sidebar_depart_button(self, activate_tab=True)
+                        popup_still_open = False
+                        if alt is not None:
+                            using_sidebar = True
+                            next_btn = alt
                 active_btn = next_btn
 
             remaining_final = last_state["landed"] if last_state is not None else None
@@ -1832,7 +1903,8 @@ class Bot:
             summary_payload["batches"] = batches_sent
             summary_payload["remaining_landed"] = last_state["landed"]
         registry.record_dispatch_summary(summary_payload)
-        self.close_popup()
+        if popup_still_open:
+            self.close_popup()
 
     def _check_market(self, *, observation_only: bool = False) -> None:
         planning = observation_only or (self.config.get_bool("investment", "planning_enabled")

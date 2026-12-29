@@ -1,5 +1,17 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Decolagem Geral Priorizando Botão Global da Barra Lateral (`#listDepartAll` / aba `Landed`) e Estabilização Completa de Lote
+
+- **Causa raiz comprovada nos logs reais do Raspberry Pi (`17h03–17h23`):**
+  - O botão `#departAll` interno da janela `routes_main.php` despachava apenas **1 a 2 aeronaves por clique** (somente as poucas aeronaves pousadas presentes na página 1 de `routes.php`, enquanto as demais 80+ estavam nas páginas 2–15) e parava em `0` de avanço assim que a página 1 ficava cheia de aviões em voo.
+  - O fallback para `#listDepartAll` (`route_depart.php?mode=all&ids=x`) nunca era ativado porque `#popup` continuava aberto cobrindo a barra lateral e a barra lateral não era alternada para a aba `Landed` (`showFlightStatusList(..., 'landed')`), deixando `#listDepartAll` oculto (`is_displayed() == False`).
+  - Além disso, `_click_bulk_depart_batch()` encerrava a espera 0,5 s após o primeiro avião sair de `#landedList`, interrompendo o lote com reload de `routes.php` antes da onda completa de decolagem terminar.
+- **Correções aplicadas (`src/bot.py`, `tests/test_multi_batch_depart.py`):**
+  - `_find_sidebar_depart_button(..., activate_tab=True)` agora fecha o popup modal, seleciona a aba **`Landed`** da barra lateral (`#flightInfo [onclick*='showFlightStatusList'][onclick*='landed']`) e aciona o botão global `#listDepartAll` (`route_depart.php?mode=all&ids=x`), que despacha aeronaves pousadas de toda a frota independentemente da página de `routes.php`.
+  - `_depart_all()` (em `modo=geral`, sem bloqueios de duplicidade/lucratividade) prioriza `#listDepartAll` em loop multi-lote até zerar `#landedList`, mantendo `#departAll` em `routes_main.php` como fallback bidirecional seguro caso a barra lateral não esteja disponível.
+  - `_click_bulk_depart_batch()` agora aguarda a estabilização real de `#landedList` / `#inflightList` (1,5 s sem alteração, teto 12 s) em vez de cortar o lote após o primeiro avião.
+- **Validação:** `tests/test_multi_batch_depart.py` (incluindo cenário real de 80 pousadas em 4 lotes de 20 via barra lateral, fallback para popup e parada limpa sem combustível) + suíte completa de decolagem/seletivo/automação, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`.
+
 ## 2026-12-29 — Troca de Modelo Segura (Venda Confirmada + Compra Imediata na Sequência + Proteção Contra Hangar Vazio)
 
 - **Causas raiz comprovadas no Raspberry Pi (`fleet_automation_state.json` + logs reais):**

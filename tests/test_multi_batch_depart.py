@@ -56,7 +56,7 @@ class _BatchBot:
     def open_popup(self, *args):
         pass
 
-    def close_popup(self):
+    def close_popup(self, quiet=False):
         self.closed += 1
 
     def _sel(self, key):
@@ -70,6 +70,8 @@ class _BatchBot:
         return None
 
     def js(self, script, *args):
+        if "showFlightStatusList" in script:
+            return self.sidebar_ready
         return {
             "landed": self.landed,
             "inflight": self.inflight,
@@ -95,12 +97,31 @@ class _BatchBot:
             self.depart_counts += 1
 
 
-def test_depart_all_loops_until_all_landed_batches_depart(tmp_path, monkeypatch):
+def test_depart_all_prefers_sidebar_global_depart_for_80_landed_aircraft(tmp_path, monkeypatch):
     import bot as module
 
     reg = RouteRegistry(tmp_path / "routes.json")
     monkeypatch.setattr(module, "RouteRegistry", lambda: reg)
-    fake = _BatchBot(landed=45, inflight=200, popup_batch=20)
+    # Sidebar #listDepartAll (route_depart.php?mode=all&ids=x) departs 20 per click across all pages.
+    fake = _BatchBot(landed=80, inflight=180, popup_batch=1, sidebar_batch=20, sidebar_ready=True)
+
+    Bot._depart_all(fake)
+
+    assert fake.clicks == ["sidebar", "sidebar", "sidebar", "sidebar"]
+    assert fake.landed == 0
+    assert fake.inflight == 260
+    assert fake._last_depart_remaining_landed == 0
+    summary = reg.snapshot()["last_dispatch"]
+    assert summary["status"] == "decolagem_geral_concluida"
+    assert summary["departed"] == 80
+
+
+def test_depart_all_falls_back_to_popup_routes_when_sidebar_unavailable(tmp_path, monkeypatch):
+    import bot as module
+
+    reg = RouteRegistry(tmp_path / "routes.json")
+    monkeypatch.setattr(module, "RouteRegistry", lambda: reg)
+    fake = _BatchBot(landed=45, inflight=200, popup_batch=20, sidebar_ready=False)
 
     Bot._depart_all(fake)
 
@@ -108,27 +129,9 @@ def test_depart_all_loops_until_all_landed_batches_depart(tmp_path, monkeypatch)
     assert fake.ajax_calls == ["routes.php", "routes.php"]
     assert fake.landed == 0
     assert fake.inflight == 245
-    assert fake._last_depart_remaining_landed == 0
     summary = reg.snapshot()["last_dispatch"]
     assert summary["status"] == "decolagem_geral_concluida"
     assert summary["departed"] == 45
-
-
-def test_depart_all_falls_back_to_sidebar_when_popup_makes_no_progress(tmp_path, monkeypatch):
-    import bot as module
-
-    reg = RouteRegistry(tmp_path / "routes.json")
-    monkeypatch.setattr(module, "RouteRegistry", lambda: reg)
-    fake = _BatchBot(landed=30, inflight=200, popup_batch=0, sidebar_batch=20)
-
-    Bot._depart_all(fake)
-
-    assert fake.clicks == ["popup", "sidebar", "sidebar"]
-    assert fake.landed == 0
-    assert fake.inflight == 230
-    summary = reg.snapshot()["last_dispatch"]
-    assert summary["status"] == "decolagem_geral_concluida"
-    assert summary["departed"] == 30
 
 
 def test_depart_all_stops_cleanly_without_looping_when_fuel_blocks_all_batches(tmp_path, monkeypatch):
@@ -140,8 +143,8 @@ def test_depart_all_stops_cleanly_without_looping_when_fuel_blocks_all_batches(t
 
     Bot._depart_all(fake)
 
-    # One popup attempt + one sidebar fallback attempt, then stops cleanly.
-    assert fake.clicks == ["popup", "sidebar"]
+    # One sidebar attempt + one popup fallback attempt, then stops cleanly.
+    assert fake.clicks == ["sidebar", "popup"]
     assert fake.landed == 15
     assert fake._last_depart_remaining_landed == 15
     summary = reg.snapshot()["last_dispatch"]

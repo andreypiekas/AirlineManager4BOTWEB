@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Decolagem Geral via Botão Global `#listDepartAll` (aba `Landed`) e Espera por Estabilização de Lote
+
+- **Diagnóstico ao vivo no Raspberry Pi (`17h03–17h23`):** `#departAll` dentro de `routes_main.php` lançava apenas 1–2 aeronaves por clique (limitado às pousadas da página 1) e travava com ~80 pousadas nas páginas 2–15; `#listDepartAll` não entrava em ação porque `#popup` seguia aberto e a barra lateral não estava na aba `Landed`.
+- **Implementação (`src/bot.py`, `tests/test_multi_batch_depart.py`):** `_depart_all()` em `modo=geral` agora fecha `#popup`, ativa a aba `Landed` da barra lateral (`showFlightStatusList(..., 'landed')`) e prioriza `#listDepartAll` (`route_depart.php?mode=all&ids=x`) em múltiplos lotes até zerar `#landedList`, aguardando estabilização real de cada onda (1,5 s sem mudança) e mantendo fallback bidirecional com `#departAll`.
+- Validado com `tests/test_multi_batch_depart.py` + suíte de decolagem/seletivo/automação, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+
 ## 2026-12-29 — Troca de Modelo Segura (`fleet_automation.py`): Pré-checagem G4, Confirmação Real de Venda e Compra Imediata na Sequência
 
 - **Diagnóstico ao vivo no Raspberry Pi:** `fleet_automation_state.json` revelou que apenas `21-400-7` foi realmente vendida (`+US$ 453.160`), enquanto 19 tentativas seguintes em aviões em voo/manutenção (`21-400-8`, `PP-0103-10`, `PP-150`, `PP-094-3`) tiveram `cash_after == cash_before` mas foram registradas/notificadas como vendidas, estourando `20/20` no limite 24h; além disso, `stats.hangar_free` não era atualizado pós-venda, atrasando a compra G4 para o ciclo seguinte.
