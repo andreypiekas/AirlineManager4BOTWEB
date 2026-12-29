@@ -4,7 +4,7 @@
 
 - **Diagnóstico ao vivo (`17h39–17h50` + DOM capturado):** abrir `routes_main.php` via `#mapRoutes` acionava `hideAllWhenClick()` ocultando `#flightInfo`, o que fazia `is_displayed()` em `#listDepartAll//button` retornar `False` e deixava dezenas de aviões pousados sem despacho (`31 pousadas, botão geral inativo`).
 - **Implementação (`src/bot.py`, `tests/test_multi_batch_depart.py`):** em `modo=geral`, `_depart_all()` agora evita abrir `routes_main.php` antes da barra lateral, restaura `#flightInfo`/`#flightInfoSecContainer` + aba `Landed` + `#listDepartAll` e aceita o botão nativo habilitado cujo `onclick` contém `route_depart.php` + `mode=all` mesmo durante ocultação CSS da barra lateral (clicado com segurança via `click_element()`).
-- Validado com `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+- Validado com `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo (**43/43 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** (`cfe713e`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-sidedepart2-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 111/111 SHA-256, `HTTP 403` sem token na LAN, rollback `melhorias120-sidedepart-arm64`).
 
 ## 2026-12-29 — Decolagem Geral via Botão Global `#listDepartAll` (aba `Landed`) e Espera por Estabilização de Lote
 
