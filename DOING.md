@@ -1,5 +1,19 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Troca de Modelo Segura (Venda Confirmada + Compra Imediata na Sequência + Proteção Contra Hangar Vazio)
+
+- **Causas raiz comprovadas no Raspberry Pi (`fleet_automation_state.json` + logs reais):**
+  - **19 vendas falsas / alertas falsos no Telegram:** apenas `21-400-7` (`24008886`) foi vendida de fato às `05:42` (`cash_before=247.481.884 → cash_after=247.935.044`, `+US$ 453.160`). As 19 entradas seguintes (`PP-0103-10`, `21-400-8` × 15, `PP-150`, `PP-094-3` × 2) tiveram `cash_after == cash_before` (`+US$ 0`) porque o jogo recusou server-side aeronaves em voo/manutenção, mas `_run_model_swap()` não verificava a confirmação da venda, registrava no `swap_history`, disparava alertas falsos e estourava `max_swaps_per_24h=20/20`.
+  - **Hangar ficava vazio até o ciclo seguinte (7 min):** após vender `21-400-7` às `05:42`, `_run_model_swap()` não atualizava `bot.update_stats(hangar_free=1)`, então `_live_hangar_free()` no G4 ainda via `0` no mesmo ciclo e só comprava o `A380-800` às `05:49`.
+  - **Falta de trava pré-venda de capacidade de compra:** antes de vender, não conferia se o G4 estava ligado, com limites 24h livres, sem intenção pendente, com saldo conservador real para o modelo substituto (`preço base + margem de cabine + cash_reserve`), motor resolvido e rota elegível.
+- **Correções aplicadas (`src/fleet_automation.py`, `src/bot.py`, `tests/test_fleet_automation_and_hubs.py`):**
+  - `check_replacement_buy_readiness()` (fail-closed): bloqueia qualquer venda se o G4 estiver desligado, sem saldo conservador suficiente para o modelo substituto (+ margem de cabine + reserva), com teto/limite 24h atingido, intenção pendente, motor indefinido ou sem rota candidata — garantindo que **nunca venda sem poder comprar a substituta logo em seguida**.
+  - Filtro estrito de aeronaves pousadas (`READ_LANDED_IDS_JS` em `#landedList` + detecção de voo/manutenção em `READ_SELL_TRIGGER_JS`).
+  - Confirmação obrigatória pós-clique (`READ_SELL_OUTCOME_JS` + verificação de crédito real no saldo `after_cash - before_cash >= 85%` da revenda); vendas recusadas ou não confirmadas nunca entram no `swap_history` nem disparam Telegram.
+  - `_is_confirmed_swap_entry()` ignora automaticamente entradas históricas antigas onde `cash_after <= cash_before` (destravando imediatamente os 19 falsos positivos do Raspberry Pi).
+  - Atualização imediata de `bot.update_stats(hangar_free=...)` pós-venda (e pós-compra de hangar) + chamada imediata de `evaluate_and_execute_autonomous_aircraft(self, min_interval_seconds=0.0)` em `Bot._cycle()` logo após venda confirmada, comprando a substituta em segundos no mesmo ciclo.
+- **Validação:** novos testes em `tests/test_fleet_automation_and_hubs.py` + suíte G4/decolagem/mercado, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`.
+
 ## 2026-12-28 — Decolagem Geral em Múltiplos Lotes (`#departAll` + `#listDepartAll`), Nova Rodada Pós-Reabastecimento e Despacho Seletivo Paginado
 
 - **Causa raiz comprovada nos logs reais do Raspberry Pi e no DOM ao vivo de `routes_main.php`:**

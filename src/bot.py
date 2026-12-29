@@ -1052,8 +1052,9 @@ class Bot:
             self._guard(lambda: capture_and_plan(self), "consolidar evidências e replanejar expansão")
             from fleet_automation import run_fleet_automation_cycle
 
+            fleet_auto_outcome: dict = {}
             self._guard(
-                lambda: run_fleet_automation_cycle(self),
+                lambda: fleet_auto_outcome.update(run_fleet_automation_cycle(self) or {}),
                 "avaliar compra automática de hangar e troca de modelo",
             )
             from autonomous_aircraft_order import (
@@ -1061,9 +1062,16 @@ class Bot:
                 is_autonomous_g4_enabled,
             )
 
+            swap_sold_now = (
+                isinstance(fleet_auto_outcome.get("swap"), dict)
+                and fleet_auto_outcome["swap"].get("state") == "sold"
+            )
             if is_autonomous_g4_enabled(self.config):
                 self._guard(
-                    lambda: evaluate_and_execute_autonomous_aircraft(self),
+                    lambda: evaluate_and_execute_autonomous_aircraft(
+                        self,
+                        min_interval_seconds=0.0 if swap_sold_now else 300.0,
+                    ),
                     "avaliar compra autônoma de aeronave (G4)",
                 )
         if opt("auto_reprice_routes"):

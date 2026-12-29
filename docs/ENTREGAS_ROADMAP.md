@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Troca de Modelo Segura (`fleet_automation.py`): Pré-checagem G4, Confirmação Real de Venda e Compra Imediata na Sequência
+
+- **Diagnóstico ao vivo no Raspberry Pi:** `fleet_automation_state.json` revelou que apenas `21-400-7` foi realmente vendida (`+US$ 453.160`), enquanto 19 tentativas seguintes em aviões em voo/manutenção (`21-400-8`, `PP-0103-10`, `PP-150`, `PP-094-3`) tiveram `cash_after == cash_before` mas foram registradas/notificadas como vendidas, estourando `20/20` no limite 24h; além disso, `stats.hangar_free` não era atualizado pós-venda, atrasando a compra G4 para o ciclo seguinte.
+- **Implementação (`src/fleet_automation.py`, `src/bot.py`, `tests/test_fleet_automation_and_hubs.py`):**
+  - Pré-checagem fail-closed `check_replacement_buy_readiness()` garantindo G4 ativo, zero intenções pendentes, limites 24h/tetos livres, saldo conservador ≥ `preço_substituta + buffer_cabine + reserva`, motor válido e rota candidata antes de vender (nunca deixa hangar vazio).
+  - Filtro estrito de aeronaves pousadas (`#landedList`), confirmação obrigatória de crédito real no saldo (`READ_SELL_OUTCOME_JS` + `cash_after - cash_before`), exclusão automática de registros históricos sem ganho de caixa (`_is_confirmed_swap_entry`), atualização imediata de `stats.hangar_free` e execução imediata de G4 (`min_interval_seconds=0.0`) no mesmo ciclo logo após venda confirmada.
+- Validado com `tests/test_fleet_automation_and_hubs.py` + suíte G4/decolagem/mercado, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado na branch `codex/autonomia-a0-a1-20261122` (aguardando autorização para merge em `main` e deploy no Raspberry Pi).
+
 ## 2026-12-28 — Decolagem Geral em Múltiplos Lotes (`#departAll` + `#listDepartAll`), Reenvio Pós-Reabastecimento e Seletivo Paginado
 
 - **Diagnóstico ao vivo:** logs do Raspberry Pi mostraram que, com 266 aeronaves e tanque cheio (`29,47M Lbs`), cada clique único em `#departAll` queimava apenas ~`0,9M–1,5M Lbs` (~4–10 aeronaves), deixando a frota em voo cair de `251` para `147`. A inspeção somente leitura em `routes_main.php` confirmou o limite por lote/página em `#departAll` e o botão global da barra lateral `#listDepartAll` (`route_depart.php?mode=all&ids=x`).

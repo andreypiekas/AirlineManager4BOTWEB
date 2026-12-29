@@ -210,24 +210,34 @@ def test_fleet_automation_validation_hangar_buy_and_model_swap(tmp_path: Path, m
     )
     sold_ids = []
     notified = []
+    updated_stats = []
 
     class _FakeBot:
         stopping = False
         _observation_only = False
         dry_run = False
 
-        def read_money(self): return 300_000_000
+        def __init__(self):
+            self.cash = 300_000_000
+
+        def read_money(self): return self.cash
         def open_popup(self, *a, **kw): pass
         def close_popup(self, **kw): pass
         def ajax(self, *a, **kw): pass
         def pause(self, *a, **kw): pass
+        def update_stats(self, **kw): updated_stats.append(kw)
         def notify(self, msg, category="aircraft"): notified.append((msg, category))
 
         def js(self, script, *args):
+            if "landedList" in script and ":scope > div" in script:
+                return ["10", "20"]
+            if "still_landed" in script:
+                return {"refused": False, "message": "", "still_landed": False}
             if "READ_SELL" in script or "available:" in script:
                 return {"available": True, "onclick": "fleet_sell.php"}
             if "mode=do" in script and "doBtn.click" in script:
                 sold_ids.append(args[0])
+                self.cash += 470_154
                 return True
             if "has_confirm_button" in script:
                 return {"has_confirm_button": True, "value_text": "$ 470,154",
@@ -240,9 +250,146 @@ def test_fleet_automation_validation_hangar_buy_and_model_swap(tmp_path: Path, m
     out = fa.run_fleet_automation_cycle(_FakeBot(), store=store)
     assert out["swap"]["state"] == "sold"
     assert out["swap"]["registration"] == "PP-LOW"
+    assert out["swap"]["confirmed"] is True
+    assert out["swap"]["cash_delta"] == 470_154
     assert sold_ids == ["20"]
+    assert updated_stats == [{"hangar_free": 1}]
     assert len(notified) == 1
     assert "PP-LOW" in notified[0][0]
+
+
+def test_model_swap_rejects_unconfirmed_sale_and_ignores_historical_fakes(tmp_path: Path, monkeypatch):
+    store = fa.FleetAutomationStore(data_dir=tmp_path)
+    store.save_plan({
+        "hangar_buy": {"enabled": False},
+        "model_swap": {
+            "enabled": True,
+            "sell_model": "MC-21-400",
+            "buy_model": "A380-800",
+            "min_cash_before_sell_usd": 220_000_000,
+            "min_market_pct": 70,
+            "only_when_hangar_full": True,
+            "max_swaps_per_24h": 2,
+            "notify_telegram": True,
+        },
+    })
+    # Pre-populate 5 historical fake entries where cash never changed: they must NOT count toward 24h limit.
+    now = time.time()
+    store.save_state({
+        "swap_history": [
+            {"at": now - 60 * i, "aircraft_id": "24008888", "registration": "21-400-8",
+             "cash_before": 248_000_000, "cash_after": 248_000_000}
+            for i in range(1, 6)
+        ]
+    })
+    assert fa.build_fleet_automation_report(store=store, now=now)["model_swaps_24h"] == 0
+
+    monkeypatch.setattr(fa, "_read_last_hangar_observation", lambda: {"capacity": 289, "occupied": 289, "free": 0})
+    monkeypatch.setattr(
+        fa.RouteRegistry, "snapshot",
+        lambda self: {
+            "current_relations": [
+                {"aircraft_id": "24008888", "registration": "21-400-8", "model": "MC-21-400", "route_key": "UIO-DTW",
+                 "last_24h": {"estimated_operating_margin": 200_000}},
+                {"aircraft_id": "24008899", "registration": "21-400-9", "model": "MC-21-400", "route_key": "GRU-SCL",
+                 "last_24h": {"estimated_operating_margin": 300_000}},
+            ]
+        },
+    )
+    import maintenance_ledger
+    monkeypatch.setattr(maintenance_ledger.MaintenanceLedger, "entries", lambda self: [])
+
+    notified = []
+
+    class _RefusedSellBot:
+        stopping = False
+        _observation_only = False
+        dry_run = False
+
+        def read_money(self): return 300_000_000  # Never rises because AM4 refused the sell!
+        def open_popup(self, *a, **kw): pass
+        def close_popup(self, **kw): pass
+        def ajax(self, *a, **kw): pass
+        def pause(self, *a, **kw): pass
+        def notify(self, msg, category="aircraft"): notified.append(msg)
+
+        def js(self, script, *args):
+            if "landedList" in script and ":scope > div" in script:
+                return ["24008899"]  # 24008888 is in flight -> skipped automatically!
+            if "still_landed" in script:
+                return {"refused": True, "message": "Cannot sell while under maintenance", "still_landed": True}
+            if "available:" in script:
+                return {"available": True, "onclick": "fleet_sell.php"}
+            if "has_confirm_button" in script:
+                return {"has_confirm_button": True, "value_text": "$ 504,141",
+                        "original_text": "$ 5,664,503", "full_text": "Market 89% $ 504,141"}
+            return True
+
+    out = fa.run_fleet_automation_cycle(_RefusedSellBot(), store=store)
+    assert out["swap"]["state"] == "idle"
+    assert notified == []
+    assert fa.build_fleet_automation_report(store=store)["model_swaps_24h"] == 0
+
+
+def test_model_swap_blocks_selling_when_replacement_cannot_be_bought(tmp_path: Path, monkeypatch):
+    from config import AppConfig
+
+    store = fa.FleetAutomationStore(data_dir=tmp_path)
+    store.save_plan({
+        "hangar_buy": {"enabled": False},
+        "model_swap": {
+            "enabled": True,
+            "sell_model": "MC-21-400",
+            "buy_model": "A380-800",
+            "min_cash_before_sell_usd": 100_000_000,  # Low user floor, but A380 costs ~218M+!
+            "min_market_pct": 70,
+            "only_when_hangar_full": True,
+            "max_swaps_per_24h": 5,
+            "notify_telegram": True,
+        },
+    })
+    monkeypatch.setattr(fa, "_read_last_hangar_observation", lambda: {"capacity": 289, "occupied": 289, "free": 0})
+    import maintenance_ledger
+    monkeypatch.setattr(maintenance_ledger.MaintenanceLedger, "entries", lambda self: [])
+
+    cfg = AppConfig()
+    cfg.set("investment", "planning_enabled", "on")
+    cfg.set("investment", "mode", "autonomous")
+    cfg.set("investment", "auto_buy_aircraft", "off")  # G4 OFF!
+
+    class _CfgBot:
+        stopping = False
+        _observation_only = False
+        dry_run = False
+        config = cfg
+
+        def read_money(self): return 180_000_000
+        def open_popup(self, *a, **kw): raise AssertionError("Must not open game popup when G4 cannot buy!")
+        def close_popup(self, **kw): pass
+
+    out_g4_off = fa.run_fleet_automation_cycle(_CfgBot(), store=store)
+    assert out_g4_off["swap"]["state"] == "blocked"
+    assert out_g4_off["swap"]["reason"] == "compra_autonoma_g4_desligada"
+
+    # Now enable G4, but cash ($180M) is below A380-800 (~$218.9M with cabin buffer) -> MUST NOT SELL!
+    cfg.set("investment", "auto_buy_aircraft", "on")
+    cfg.set("investment", "max_single_investment", "230000000")
+    cfg.set("investment", "max_daily_spend", "2300000000")
+    cfg.set("investment", "max_cycle_spend", "230000000")
+    cfg.set("investment", "max_acquisitions_per_day", "10")
+    import economy
+    import investment_journal
+    monkeypatch.setattr(
+        investment_journal.InvestmentJournal, "read_existing",
+        classmethod(lambda cls, **kw: {"intents": [], "period_usage": {"acquisition_count": 0, "estimated_exposure": 0}}),
+    )
+    monkeypatch.setattr(
+        economy, "load_market",
+        lambda: [{"id": "2", "name": "A380-800", "price": 215_629_503, "capacity": 600, "range": 14500, "runway": 9680, "speed": 945, "fuel": 21.5}],
+    )
+    out_low_cash = fa.run_fleet_automation_cycle(_CfgBot(), store=store)
+    assert out_low_cash["swap"]["state"] == "blocked"
+    assert out_low_cash["swap"]["reason"] == "saldo_insuficiente_para_substituta"
 
 
 def test_web_api_external_ranking_and_fleet_automation(tmp_path: Path, monkeypatch):
