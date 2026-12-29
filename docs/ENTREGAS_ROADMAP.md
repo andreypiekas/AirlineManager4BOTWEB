@@ -6,7 +6,7 @@
 - **Implementação (`src/routes_list_depart.py`, `src/bot.py`, `tests/test_multi_batch_depart.py`):**
   - Exportado `find_next_routes_page(bot)` e atualizado `route_list_dispatch()` para avançar via `Next` mesmo em páginas vazias (até 6 vazias consecutivas, até 30 páginas) e repetir varredura (até 3 passagens) quando decolagens deslocam pousadas para páginas anteriores.
   - Adicionado `_find_routes_depart_all_button(bot)` em `src/bot.py` para paginar `routes_main.php` até encontrar `#departAll` ativo (página 2+) tanto na entrada quanto entre lotes, ampliada a seleção da aba `Landed` no documento e incluído diagnóstico conciso `_diagnose_depart_controls(bot)`.
-- Validado com 3 novos testes de regressão em `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/registro (**50/50 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard` (`SMOKE_OK`). Enviado em `codex/autonomia-a0-a1-20261122`; aguardando autorização do operador para sincronizar na `main` e implantar no Raspberry Pi.
+- Validado com 3 novos testes de regressão em `tests/test_multi_batch_depart.py` + suíte completa de decolagem/seletivo/registro (**50/50 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard` (`SMOKE_OK`). Com autorização explícita do operador, sincronizado na **`main`** (`68948b3`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-page2depart-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 111/111 SHA-256, `HTTP 403` sem token na LAN, rollback `melhorias120-sidedepart2-arm64`).
 
 ## 2026-12-29 — Restauração de `#flightInfo` e Uso Direto de `#listDepartAll` Sem `hideAllWhenClick()`
 
