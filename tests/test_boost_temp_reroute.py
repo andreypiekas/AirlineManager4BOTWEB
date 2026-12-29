@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from boost_temp_reroute import (
     BoostTempRerouteStore,
+    _resolve_endpoint_with_id,
     parse_speed_boost_text,
     project_temp_route_net_profit,
     run_boost_temp_reroute_cycle,
@@ -34,6 +35,13 @@ def test_parse_speed_boost_text_recognizes_live_am4_countdown():
     pt = parse_speed_boost_text("Velocidade 4x ativo: 02:15:00", now=1000.0)
     assert pt["active"] is True
     assert pt["remaining_seconds"] == 2 * 3600 + 15 * 60
+
+
+def test_resolve_endpoint_with_id_uses_real_airport_catalog_dataclass():
+    ep = _resolve_endpoint_with_id("GRU")
+    assert ep is not None
+    assert ep["code"] == "GRU"
+    assert ep["id"].isdigit()
 
 
 def test_project_temp_route_net_profit_covers_round_trip_fees_in_4x_boost():

@@ -396,7 +396,7 @@ def _resolve_endpoint_with_id(code: str, existing_ep: Mapping[str, Any] | None =
             return endpoint(hid, code=clean_code)
     cat = by_code(clean_code) if clean_code else None
     if cat is not None and str(cat.game_id or "").isdigit():
-        return endpoint(str(cat.game_id), code=clean_code, name=str(cat.name or ""))
+        return endpoint(str(cat.game_id), code=clean_code)
     return None
 
 

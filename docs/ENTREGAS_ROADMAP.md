@@ -1,5 +1,11 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Correção de `Airport` em `boost_temp_reroute.py` e Janela de `600s` em `route_list_dispatch()`
+
+- **Diagnóstico ao vivo (`18h51–18h54`):** (1) `_resolve_endpoint_with_id()` lia `cat.name` no dataclass `airport_catalog.Airport` (que tem apenas `game_id`, `iata`, `icao`), disparando `AttributeError` ao avaliar a troca temporária no Boost 4x; (2) no despacho individual (`route_list_dispatch`), após confirmar várias decolagens consecutivas na página 3 sem falsos descartes, o limite `max_age_seconds=180` expirava no 3º minuto do próprio loop e pulava as aeronaves das páginas 4–7.
+- **Implementação (`src/boost_temp_reroute.py`, `src/routes_list_depart.py`, `tests/test_boost_temp_reroute.py`):** removido `cat.name`, adicionado teste direto contra `by_code("GRU")` real e ajustado `max_age_seconds=600` nas revalidações intra-rodada de `route_list_dispatch()`.
+- Validado com `tests/test_boost_temp_reroute.py` + `tests/test_multi_batch_depart.py` + `tests/test_routes_list_depart.py`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado em `codex/autonomia-a0-a1-20261122`; aguardando autorização do operador para sincronizar na `main` e atualizar o Raspberry Pi.
+
 ## 2026-12-29 — Troca Temporária de Rota Durante Boost 4x com Restauração Automática (`boost_temp_reroute.py`)
 
 - **Implementação (`src/reroute.py`, `src/boost_temp_reroute.py`, `src/bot.py`, `src/web.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229a`, `tests/test_boost_temp_reroute.py`):**

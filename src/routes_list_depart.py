@@ -350,9 +350,11 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
 
                 # Re-read the game's live landing state and the current duplicate
                 # policy before any native click. No stale or blocked route may depart.
+                # Allow 600s within the same dispatch run so large 30+ plane waves do not
+                # expire mid-loop after 180s of sequential individual departures.
                 ready = {str(item.get("id")) for item in collect_dispatch_rows(bot)}
                 fresh = plan_dispatch(
-                    [aircraft_id], registry.snapshot(allow_duplicates=False)
+                    [aircraft_id], registry.snapshot(allow_duplicates=False), max_age_seconds=600,
                 )
                 if aircraft_id not in ready or len(fresh) != 1 or not fresh[0].approved:
                     pending.pop(aircraft_id, None)
@@ -408,7 +410,7 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                 # Final authorization. The native game route button carries a ROUTE ID.
                 ready = {str(item.get("id")) for item in collect_dispatch_rows(bot)}
                 fresh = plan_dispatch(
-                    [aircraft_id], registry.snapshot(allow_duplicates=False)
+                    [aircraft_id], registry.snapshot(allow_duplicates=False), max_age_seconds=600,
                 )
                 if aircraft_id not in ready or len(fresh) != 1 or not fresh[0].approved:
                     continue

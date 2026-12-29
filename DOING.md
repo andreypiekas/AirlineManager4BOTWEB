@@ -1,5 +1,14 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Correção de `Airport` em `boost_temp_reroute.py` + Janela de `600s` no Despacho Individual (`routes_list_depart.py`)
+
+- **Causas raiz comprovadas ao vivo no Raspberry Pi (`18h51–18h54`):**
+  - `src/boost_temp_reroute.py` (`_resolve_endpoint_with_id`) acessava `cat.name`, mas `airport_catalog.Airport` possui apenas `game_id`, `iata`, `icao`, gerando `AttributeError ('Airport' object has no attribute 'name')` às `18h54:25`.
+  - No despacho individual em ondas grandes (`18h51–18h54`: confirmou `21-400-24`, `PP-097`, `PP-097-3`, `PP-125-5`, `PP-125-8`, `PP-136` em sequência na página 3 sem nenhum falso descarte!), após 3 minutos (`180s`) do início da rodada o `plan_dispatch(..., max_age_seconds=180)` expirava `game_verified_at` no meio do loop e pulava as 15 aeronaves seguintes nas páginas 4–7 (`não está mais pousada ou aprovada`).
+- **Correções aplicadas (`src/boost_temp_reroute.py`, `src/routes_list_depart.py`, `tests/test_boost_temp_reroute.py`):**
+  - Removido acesso inexistente `cat.name` em `_resolve_endpoint_with_id()` + teste de regressão contra `airport_catalog.by_code("GRU")` real.
+  - Elevado `max_age_seconds=600` nas revalidações por clique dentro de `route_list_dispatch()` para que ondas de 30+ aeronaves nunca expirem no meio da mesma execução.
+
 ## 2026-12-29 — Troca Temporária de Rota Durante Boost 4x com Restauração Automática (`boost_temp_reroute.py`)
 
 - **Objetivo:** quando o **Boost 4x** (24 h) esgota a demanda diária de rotas e o filtro de demanda pré-despacho retém aeronaves no chão, permitir que o bot mova temporariamente aeronaves pousadas no hub para uma rota alternativa lucrativa (somente quando o lucro projetado no tempo restante do boost cobrir as taxas de ida + volta + lucro líquido mínimo) e **restaure automaticamente a rota original** assim que o boost 4x terminar (ou quando o operador solicitar no painel).
