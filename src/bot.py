@@ -1113,6 +1113,12 @@ class Bot:
                 int(self._last_depart_remaining_landed),
             )
             self._guard(self._depart_all, "decolar aeronaves após reabastecimento")
+        from boost_temp_reroute import run_boost_temp_reroute_cycle
+
+        self._guard(
+            lambda: run_boost_temp_reroute_cycle(self, RouteRegistry()),
+            "avaliar troca temporária de rota durante boost 4x",
+        )
         if opt("auto_checklist"):
             self._guard(lambda: check_checklist(self), "verificar a lista de tarefas")
         # Throttle heavy Selenium background research collectors to at most once every 10 min

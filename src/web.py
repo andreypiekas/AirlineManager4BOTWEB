@@ -759,6 +759,44 @@ class WebDashboard:
     def refresh_staff_training(self) -> tuple[int, dict]:
         return self._admin_probe_result(lambda: self.bot.request_staff_training_refresh())
 
+    def boost_temp_reroute(self) -> dict:
+        from boost_temp_reroute import BoostTempRerouteStore
+        return BoostTempRerouteStore().report()
+
+    def update_boost_temp_reroute(self, payload: dict) -> tuple[int, dict]:
+        from boost_temp_reroute import BoostTempRerouteStore
+        try:
+            store = BoostTempRerouteStore()
+            store.save_plan(payload)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        return HTTPStatus.OK, {
+            "ok": True,
+            "message": "Configurações de troca temporária de rota (boost 4x) salvas.",
+            "boost_reroute": store.report(),
+        }
+
+    def request_boost_temp_reroute_restore(self, payload: dict) -> tuple[int, dict]:
+        from boost_temp_reroute import BoostTempRerouteStore
+        aircraft_id = str(payload.get("aircraft_id") or "").strip() or None
+        if aircraft_id is not None and not re.fullmatch(r"[0-9]{1,14}", aircraft_id):
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": "ID de aeronave inválido."}
+        store = BoostTempRerouteStore()
+        marked = store.mark_restore_requested(aircraft_id)
+        if marked == 0:
+            return HTTPStatus.OK, {
+                "ok": True,
+                "marked": 0,
+                "message": "Nenhuma rota temporária ativa para restaurar.",
+                "boost_reroute": store.report(),
+            }
+        return HTTPStatus.OK, {
+            "ok": True,
+            "marked": marked,
+            "message": f"Restauração agendada para {marked} aeronave(s) assim que pousarem no hub de origem.",
+            "boost_reroute": store.report(),
+        }
+
     def delivery_hub_options(self, payload: dict) -> tuple[int, dict]:
         model_id = payload.get("model_id", "2")
         if (not set(payload) <= {"model_id"} or type(model_id) is not str
@@ -1744,6 +1782,8 @@ class WebDashboard:
                     return self._json(dashboard.staff_training())
                 if url.path == "/api/fleet/automation":
                     return self._json(dashboard.fleet_automation())
+                if url.path == "/api/fleet/boost-reroute":
+                    return self._json(dashboard.boost_temp_reroute())
                 if url.path == "/api/hubs/external-ranking":
                     params = parse_qs(url.query)
                     raw_lim = params.get("limit", ["25"])[0]
@@ -1808,6 +1848,7 @@ class WebDashboard:
                     "/api/account/credentials", "/api/account/telegram-detect-chat",
                     "/api/staff/training", "/api/staff/training/refresh",
                     "/api/fleet/automation",
+                    "/api/fleet/boost-reroute", "/api/fleet/boost-reroute/restore",
                 )
                 if (not self._allowed(require_token=admin_probe,
                                       allow_query_token=not (admin_probe or protected_action))
@@ -1873,6 +1914,12 @@ class WebDashboard:
                     return self._json(report, status)
                 elif path == "/api/fleet/automation":
                     status, report = dashboard.update_fleet_automation(payload)
+                    return self._json(report, status)
+                elif path == "/api/fleet/boost-reroute":
+                    status, report = dashboard.update_boost_temp_reroute(payload)
+                    return self._json(report, status)
+                elif path == "/api/fleet/boost-reroute/restore":
+                    status, report = dashboard.request_boost_temp_reroute_restore(payload)
                     return self._json(report, status)
                 elif path == "/api/routes":
                     ok, message = dashboard.update_routes(payload)

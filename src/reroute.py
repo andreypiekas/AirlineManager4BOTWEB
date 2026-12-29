@@ -224,15 +224,22 @@ def read_direct_form(bot, aircraft_id, origin, destination, *, allow_duplicates=
     return distance, fee, occupied, fuel or None, co2
 
 
-def _prepare_form(bot, aircraft_id, origin, destination):
+def _prepare_form(bot, aircraft_id, origin, destination, *, allow_duplicates=False,
+                  min_cash_reserve_usd=None, max_fee_usd=0):
     dest_id = destination["id"]
     panel = bot.ajax(f"new_route_info.php?id={aircraft_id}&airportId={dest_id}&mode=res", "newRouteInfo")
-    verified = read_direct_form(bot, aircraft_id, origin, destination)
+    verified = read_direct_form(bot, aircraft_id, origin, destination, allow_duplicates=allow_duplicates)
     if verified is None:
         return None
     _, fee, _ = verified
+    if max_fee_usd and fee > max_fee_usd:
+        return None
     balance = bot.read_money()
-    reserve = bot.config.get_int("settings", "cash_reserve", 0)
+    reserve = (
+        int(min_cash_reserve_usd)
+        if min_cash_reserve_usd is not None
+        else bot.config.get_int("settings", "cash_reserve", 0)
+    )
     if balance is None or balance - fee < reserve:
         return None
     auto = panel.find_elements(By.ID, "introAuto")
@@ -251,7 +258,7 @@ def _prepare_form(bot, aircraft_id, origin, destination):
     except TimeoutException:
         return None
     balance = bot.read_money()
-    if (read_direct_form(bot, aircraft_id, origin, destination) != verified
+    if (read_direct_form(bot, aircraft_id, origin, destination, allow_duplicates=allow_duplicates) != verified
             or read_route_fares(bot) != fares or balance is None or balance - fee < reserve):
         return None
     record_native_route_quote(bot, aircraft_id=aircraft_id, origin_id=origin.get("id"),
@@ -453,3 +460,90 @@ def replace_route(bot, registry, row, origin, destination, *, keeper_id, expecte
     except WebDriverException:
         log.warning("%s: o jogo interrompeu a troca. Verificando a rota atual.", row["registration"])
     return _resolve(bot, registry, job, poll=job["phase"] in ("creating", "create_answered"))
+
+
+def swap_aircraft_route(
+    bot,
+    registry,
+    row: dict,
+    origin: dict,
+    destination: dict,
+    *,
+    expected_id: str,
+    profit: float = 0.0,
+    max_fee_usd: int = 0,
+    min_cash_reserve_usd: int | None = None,
+    allow_duplicates: bool = False,
+) -> tuple[str, int]:
+    """Safely ground and replace an aircraft's direct route (used for temporary boost swaps & restores).
+
+    Reuses the exact transactional journal (``reroute_pending.json``) and compensation flow
+    of ``replace_route()`` without requiring a duplicate-route keeper aircraft.
+    Returns ``(status, fee_usd)``.
+    """
+    if bot.dry_run or bot.stopping or has_pending_reroute():
+        return "troca_adiada", 0
+    aircraft_id = str(row.get("aircraft_id") or "")
+    dest_id = str(destination.get("id") or "")
+    if not all(_ID.fullmatch(value) for value in (aircraft_id, str(expected_id), dest_id)):
+        return "troca_dados_invalidos", 0
+    if not allow_duplicates and registry.is_occupied(origin, destination, aircraft_id):
+        return "destino_ocupado_no_jogo", 0
+    first = _live_route(bot, aircraft_id)
+    if not first or first.id != str(expected_id) or not first.matches(row) or not first.landed or first.paused:
+        return "troca_rota_ou_pouso_nao_confirmado", 0
+    if first.stopover:
+        return "troca_rota_com_escala", 0
+    if not endpoint_matches(origin, endpoint(code=first.codes[0])):
+        return "troca_aeronave_fora_da_base_de_origem", 0
+    owned_hubs = bot.driver.execute_async_script(_GET, "research_main.php", "hubs") or []
+    if origin.get("id") not in owned_hubs and dest_id not in owned_hubs:
+        return "troca_sem_base_propria_para_manutencao", 0
+    form = _prepare_form(
+        bot, aircraft_id, origin, destination,
+        allow_duplicates=allow_duplicates,
+        min_cash_reserve_usd=min_cash_reserve_usd,
+        max_fee_usd=max_fee_usd,
+    )
+    if not form:
+        return "troca_formulario_ou_reserva_indisponivel", 0
+    current = _live_route(bot, aircraft_id)
+    if current != first or bot.stopping or bot.dry_run:
+        return "troca_rota_ou_pouso_nao_confirmado", 0
+    fee = int(form[1])
+    job = dict(
+        aircraft_id=aircraft_id,
+        old_id=first.id,
+        old_route={"origin": row["origin"], "destination": row["destination"]},
+        registration=row.get("registration") or aircraft_id,
+        model=row.get("model") or "",
+        origin=origin,
+        destination=destination,
+        profit=profit,
+        fee=fee,
+    )
+    _save_job(job, "grounding")
+    registry.invalidate_fleet_coverage()
+    try:
+        if _toggle(bot, first.id):
+            _save_job(job, "ground_answered")
+        paused = _check_route(bot, aircraft_id, lambda route: route.id == first.id and route.paused)
+        if paused and paused.id == first.id and paused.paused and paused.landed and paused.matches(row):
+            _save_job(job, "grounded")
+            form = _prepare_form(
+                bot, aircraft_id, origin, destination,
+                allow_duplicates=allow_duplicates,
+                min_cash_reserve_usd=min_cash_reserve_usd,
+                max_fee_usd=max_fee_usd,
+            )
+            if form and not bot.stopping and not bot.dry_run:
+                button, job["fee"] = form
+                fee = int(job["fee"])
+                _save_job(job, "creating")
+                answered = bot.driver.execute_async_script(_SUBMIT, button, aircraft_id, dest_id)
+                if answered:
+                    _save_job(job, "create_answered")
+    except WebDriverException:
+        log.warning("%s: o jogo interrompeu a troca temporária. Verificando a rota atual.", job["registration"])
+    status = _resolve(bot, registry, job, poll=job["phase"] in ("creating", "create_answered"))
+    return status, (fee if status == "trocada" else 0)

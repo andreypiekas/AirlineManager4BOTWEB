@@ -1,5 +1,18 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Troca Temporária de Rota Durante Boost 4x com Restauração Automática (`boost_temp_reroute.py`)
+
+- **Objetivo:** quando o **Boost 4x** (24 h) esgota a demanda diária de rotas e o filtro de demanda pré-despacho retém aeronaves no chão, permitir que o bot mova temporariamente aeronaves pousadas no hub para uma rota alternativa lucrativa (somente quando o lucro projetado no tempo restante do boost cobrir as taxas de ida + volta + lucro líquido mínimo) e **restaure automaticamente a rota original** assim que o boost 4x terminar (ou quando o operador solicitar no painel).
+- **Implementação (`src/reroute.py`, `src/boost_temp_reroute.py`, `src/bot.py`, `src/web.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229a`):**
+  - `swap_aircraft_route()` em `src/reroute.py`: reutiliza o fluxo transacional completo (`reroute_pending.json`, `fleet_ground.php`, `new_route_info.php`, validação de reserva/taxa máxima e compensação automática em falha), agora sem exigir duplicidade.
+  - `src/boost_temp_reroute.py`:
+    - `read_speed_boost_status()` / `parse_speed_boost_text()` lê o cronômetro ao vivo do Boost 4x no DOM do jogo (`4x Speed active:HH:MM:SS`).
+    - `project_temp_route_net_profit()` calcula pernas possíveis com velocidade 4x no tempo restante, limita pela demanda diária do destino temporário e exige `lucro_bruto - 2 × taxa >= lucro_liquido_minimo`.
+    - Trava fail-closed: nunca mexe em rotas com escala (`stopover`), exige confirmação dos IDs numéricos exatos de origem e destino originais antes de sair (garantindo restauração exata) e persiste o diário em `boost_temp_reroutes.json` (`0600`).
+    - Restauração automática roda em todo ciclo (mesmo se a automação for desligada depois), aguardando pouso e retorno ao hub de origem antes de restaurar a rota original.
+  - Endpoints `GET/POST /api/fleet/boost-reroute` e `POST /api/fleet/boost-reroute/restore` (`src/web.py`) + subpainel **`4D · Troca Temporária de Rota no Boost 4x`** em **`06/ Compra de Aeronaves → Hangar, Troca & Rotas`** (opt-in desligado por padrão, com status do Boost 4x ao vivo, tabela de rotas temporárias ativas e botões **`Restaurar`** / **`Restaurar todas`**).
+- **Validação:** `tests/test_boost_temp_reroute.py` + suíte de decolagem/automação (`ruff check`, `node --check`, `compileall`, `pytest` e smoke test ao vivo do `WebDashboard`).
+
 ## 2026-12-29 — Contorno do Bug do AM4 na Página 1 de `Routes` (`THERE ARE NO ACTIVE ROUTES` com ≥ 20 `Pending`)
 
 - **Causa raiz comprovada pelos prints ao vivo do jogo (`17h59`) e logs do Raspberry Pi (`17h54–18h04`):**

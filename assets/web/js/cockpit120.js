@@ -3565,6 +3565,46 @@
     histBox.style.marginTop = "12px";
     sec.appendChild(histBox);
 
+    // --- 4D: Temporary Route Reroute During 4x Speed Boost ---
+    const bBox = el("div", "c120-subpanel");
+    bBox.id = "boostTempReroutePanel";
+    bBox.appendChild(el("h3", "", "4D · Troca Temporária de Rota no Boost 4x (Restauração Automática)"));
+    const bStatusLine = el("p", "c120-card-sub", "Quando o boost 4x zerar a demanda de uma rota, move aeronaves pousadas no hub para uma rota alternativa lucrativa (cobrindo taxas de ida + volta) e restaura automaticamente a rota original ao fim do boost.");
+    bBox.appendChild(bStatusLine);
+    const bMetaRow = el("div", "c120-train-meta");
+    bMetaRow.style.marginBottom = "10px";
+    bBox.appendChild(bMetaRow);
+
+    const bGrid = el("div", "c120-form-grid");
+    const ckBrEn = makeCheckRow("faBrEnabled", "Ativar troca temporária de rota sem demanda", "Somente aeronaves retidas por falta de demanda, pousadas no hub e sem escala");
+    const ckBrOnly4x = makeCheckRow("faBrOnly4x", "Somente enquanto Boost 4x estiver ativo", "Ao acabar o 4x, todas as rotas temporárias voltam para a rota original");
+    const ckBrTg = makeCheckRow("faBrTg", "Avisar no Telegram (troca e restauração)", "Notifica a rota temporária ativada e o retorno à rota original");
+    bGrid.append(ckBrEn.lbl, ckBrOnly4x.lbl, ckBrTg.lbl);
+
+    const fBrMinHours = makeField("Tempo mín. de boost 4x restante (h)", "number", { id: "faBrMinHours", min: 0.5, max: 48, step: 0.5 });
+    const fBrMaxCycle = makeField("Máx. trocas por ciclo", "number", { id: "faBrMaxCycle", min: 1, max: 10 });
+    const fBrMaxActive = makeField("Máx. rotas temporárias simultâneas", "number", { id: "faBrMaxActive", min: 1, max: 100 });
+    const fBrMaxFee = makeField("Taxa máx. por troca de rota (US$)", "number", { id: "faBrMaxFee", min: 100000, step: 100000 });
+    const fBrMinNet = makeField("Lucro líq. mín. após taxas ida+volta (US$)", "number", { id: "faBrMinNet", min: 0, step: 50000 });
+    const fBrReserve = makeField("Reserva mín. de caixa (US$)", "number", { id: "faBrReserve", min: 0, step: 1000000 });
+    bGrid.append(fBrMinHours.wrap, fBrMaxCycle.wrap, fBrMaxActive.wrap, fBrMaxFee.wrap, fBrMinNet.wrap, fBrReserve.wrap);
+    bBox.appendChild(bGrid);
+
+    const brActRow = el("div", "c120-actions");
+    const btnSaveBr = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar Troca Temporária (Boost 4x)", true);
+    btnSaveBr.type = "button";
+    btnSaveBr.setAttribute("data-fa-action", "save-boost-reroute");
+    const btnRestoreAllBr = elIcon("button", "c120-btn c120-btn-sm", "refresh", "Restaurar todas as rotas originais", true);
+    btnRestoreAllBr.type = "button";
+    const brMsg = el("span", "c120-status-msg", "");
+    brActRow.append(btnSaveBr, btnRestoreAllBr, brMsg);
+    bBox.appendChild(brActRow);
+
+    const brActiveWrap = el("div");
+    brActiveWrap.style.marginTop = "10px";
+    bBox.appendChild(brActiveWrap);
+    sec.appendChild(bBox);
+
     host.appendChild(sec);
 
     // --- Organize #purchaseView's 4 heavy sections into a clean, single-focus workspace tab bar ---
@@ -3608,6 +3648,86 @@
     }
 
     let autoData = null;
+
+    function fmtBoostRemaining(sec) {
+      const s = Math.max(0, parseInt(sec, 10) || 0);
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return h + "h " + String(m).padStart(2, "0") + "m";
+    }
+
+    function hydrateBoostReroute(br) {
+      if (!br || typeof br !== "object") return;
+      const plan = br.plan || {};
+      const boost = br.last_boost || {};
+      const activeSwaps = Array.isArray(br.active_swaps) ? br.active_swaps : [];
+
+      ckBrEn.inp.checked = !!plan.enabled;
+      ckBrOnly4x.inp.checked = plan.only_during_4x_boost !== false;
+      ckBrTg.inp.checked = plan.notify_telegram !== false;
+      fBrMinHours.inp.value = String(plan.min_boost_remaining_hours != null ? plan.min_boost_remaining_hours : 2);
+      fBrMaxCycle.inp.value = String(plan.max_swaps_per_cycle != null ? plan.max_swaps_per_cycle : 3);
+      fBrMaxActive.inp.value = String(plan.max_active_temp_routes != null ? plan.max_active_temp_routes : 30);
+      fBrMaxFee.inp.value = String(plan.max_route_fee_usd != null ? plan.max_route_fee_usd : 1500000);
+      fBrMinNet.inp.value = String(plan.min_net_profit_after_fees_usd != null ? plan.min_net_profit_after_fees_usd : 200000);
+      fBrReserve.inp.value = String(plan.min_cash_reserve_usd != null ? plan.min_cash_reserve_usd : 50000000);
+
+      bMetaRow.replaceChildren();
+      const boostActive = !!boost.active && (boost.remaining_seconds || 0) > 0;
+      bMetaRow.appendChild(el("span", "c120-badge " + (boostActive ? "c120-ok" : ""),
+        boostActive ? ("Boost 4x ATIVO: " + fmtBoostRemaining(boost.remaining_seconds)) : "Boost 4x: inativo"));
+      bMetaRow.appendChild(el("span", "c120-badge " + (activeSwaps.length ? "c120-warning" : ""),
+        "Rotas temporárias ativas: " + activeSwaps.length));
+      if (br.last_run && br.last_run.state) {
+        bMetaRow.appendChild(el("span", "c120-badge", "Último ciclo: " + br.last_run.state));
+      }
+
+      btnRestoreAllBr.disabled = activeSwaps.length === 0;
+      brActiveWrap.replaceChildren();
+      if (!activeSwaps.length) {
+        brActiveWrap.appendChild(el("p", "c120-card-sub", "Nenhuma aeronave em rota temporária no momento."));
+        return;
+      }
+      const tbl = el("table", "c120-table");
+      const thead = el("thead");
+      const hr = el("tr");
+      for (const h of ["Aeronave", "Rota original", "Rota temporária", "Taxa", "Status", "Ação"]) {
+        hr.appendChild(el("th", "", h));
+      }
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+      const tbody = el("tbody");
+      for (const item of activeSwaps) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "", (item.registration || item.aircraft_id) + (item.model ? (" · " + item.model) : "")));
+        tr.appendChild(el("td", "", item.original_route_key || "—"));
+        tr.appendChild(el("td", "", item.temp_route_key || "—"));
+        tr.appendChild(el("td", "", item.outgoing_fee_usd ? fmtCompact(item.outgoing_fee_usd) : "—"));
+        tr.appendChild(el("td", "", String(item.status || "ativa").replace(/_/g, " ")));
+        const tdAct = el("td");
+        const bOne = el("button", "c120-btn c120-btn-sm", item.restore_requested ? "Agendada" : "Restaurar");
+        bOne.type = "button";
+        bOne.disabled = !!item.restore_requested;
+        bOne.addEventListener("click", async () => {
+          bOne.disabled = true;
+          try {
+            const res = await postJson("/api/fleet/boost-reroute/restore", { aircraft_id: String(item.aircraft_id) });
+            hydrateBoostReroute(res.boost_reroute);
+            brMsg.className = "c120-status-msg ok";
+            brMsg.textContent = res.message || "Restauração agendada.";
+          } catch (err) {
+            brMsg.className = "c120-status-msg err";
+            brMsg.textContent = "Erro ao agendar restauração: " + err.message;
+            bOne.disabled = false;
+          }
+        });
+        tdAct.appendChild(bOne);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      brActiveWrap.appendChild(tbl);
+    }
 
     function hydrate(data) {
       autoData = data;
@@ -3694,8 +3814,12 @@
     async function loadAuto() {
       btnReload.disabled = true;
       try {
-        const data = await fetchJson("/api/fleet/automation");
+        const [data, brData] = await Promise.all([
+          fetchJson("/api/fleet/automation"),
+          fetchJson("/api/fleet/boost-reroute").catch(() => null),
+        ]);
         hydrate(data);
+        if (brData) hydrateBoostReroute(brData);
       } catch (err) {
         autoMsg.className = "c120-status-msg err";
         autoMsg.textContent = "Falha ao carregar automações de frota: " + err.message;
@@ -3765,6 +3889,47 @@
         autoMsg.textContent = "Erro ao salvar: " + err.message;
       } finally {
         btnSaveAuto.disabled = false;
+      }
+    });
+
+    btnSaveBr.addEventListener("click", async () => {
+      btnSaveBr.disabled = true;
+      brMsg.className = "c120-status-msg";
+      brMsg.textContent = "Salvando configuração de troca temporária (boost 4x)…";
+      try {
+        const payload = {
+          enabled: !!ckBrEn.inp.checked,
+          only_during_4x_boost: !!ckBrOnly4x.inp.checked,
+          notify_telegram: !!ckBrTg.inp.checked,
+          min_boost_remaining_hours: Math.max(0.5, parseFloat(fBrMinHours.inp.value) || 2),
+          max_swaps_per_cycle: Math.max(1, parseInt(fBrMaxCycle.inp.value, 10) || 3),
+          max_active_temp_routes: Math.max(1, parseInt(fBrMaxActive.inp.value, 10) || 30),
+          max_route_fee_usd: Math.max(100000, parseInt(fBrMaxFee.inp.value, 10) || 1500000),
+          min_net_profit_after_fees_usd: Math.max(0, parseInt(fBrMinNet.inp.value, 10) || 0),
+          min_cash_reserve_usd: Math.max(0, parseInt(fBrReserve.inp.value, 10) || 0),
+        };
+        const res = await postJson("/api/fleet/boost-reroute", payload);
+        hydrateBoostReroute(res.boost_reroute);
+        brMsg.className = "c120-status-msg ok";
+        brMsg.textContent = res.message || "Configuração salva!";
+      } catch (err) {
+        brMsg.className = "c120-status-msg err";
+        brMsg.textContent = "Erro ao salvar: " + err.message;
+      } finally {
+        btnSaveBr.disabled = false;
+      }
+    });
+
+    btnRestoreAllBr.addEventListener("click", async () => {
+      btnRestoreAllBr.disabled = true;
+      try {
+        const res = await postJson("/api/fleet/boost-reroute/restore", {});
+        hydrateBoostReroute(res.boost_reroute);
+        brMsg.className = "c120-status-msg ok";
+        brMsg.textContent = res.message || "Restauração agendada.";
+      } catch (err) {
+        brMsg.className = "c120-status-msg err";
+        brMsg.textContent = "Erro ao restaurar: " + err.message;
       }
     });
 

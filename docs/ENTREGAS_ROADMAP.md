@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Troca Temporária de Rota Durante Boost 4x com Restauração Automática (`boost_temp_reroute.py`)
+
+- **Implementação (`src/reroute.py`, `src/boost_temp_reroute.py`, `src/bot.py`, `src/web.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229a`, `tests/test_boost_temp_reroute.py`):**
+  - Nova automação estritamente opt-in (`enabled=False` por padrão) integrada ao painel **`06/ Compra de Aeronaves → Hangar, Troca & Rotas → 4D · Troca Temporária de Rota no Boost 4x`** e aos endpoints `GET/POST /api/fleet/boost-reroute` e `POST /api/fleet/boost-reroute/restore`.
+  - Lê o cronômetro ao vivo do Boost 4x (`4x Speed active:HH:MM:SS`), avalia aeronaves retidas por demanda esgotada/insuficiente pousadas no hub (sem escala), exige comprovação prévia dos IDs originais para garantir restauração exata e só troca quando o lucro projetado no tempo restante do boost cobrir `2 × taxa_de_rota + lucro_liquido_minimo`.
+  - Persiste cada troca ativa em `boost_temp_reroutes.json` e restaura automaticamente a rota original ao término do Boost 4x (ou via botão manual **`Restaurar`** / **`Restaurar todas`**) assim que a aeronave pousar no hub de origem, mesmo se o toggle for desligado posteriormente.
+- Validado com `tests/test_boost_temp_reroute.py` + suíte de decolagem/automação (**31/31 pytest**), `node --check`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Enviado em `codex/autonomia-a0-a1-20261122`; aguardando autorização do operador para sincronizar na `main` e implantar no Raspberry Pi (junto com o ajuste `37f4344` de reset da página 1 não vazia).
+
 ## 2026-12-29 — Contorno do Bug do AM4 na Página 1 de `Routes` (`THERE ARE NO ACTIVE ROUTES` com ≥ 20 `Pending`)
 
 - **Diagnóstico ao vivo (prints do jogo `17h59` + logs do Raspberry Pi `17h54–18h04`):** com `27–28` aeronaves em `Pending`, o jogo devolve a página 1 de `routes_main.php` completamente vazia (`THERE ARE NO ACTIVE ROUTES`, sem `#departAll` e sem linhas `[id^='routeMainList']`), expondo apenas `[1] [Next]`; na página 2 (`routes.php?start=20&sort=`), `[Depart 20]` (`#departAll`) e todos os botões individuais `Depart` aparecem normalmente. Isso fazia `_depart_all()` parar na página 1 sem `#departAll` e fazia `route_list_dispatch()` abortar em `or not rows: break` na página 1 (`mapeadas 0 rotas da página 1`) quando `skip_unprofitable_departures=on` estava ativo.
