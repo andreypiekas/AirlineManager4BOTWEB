@@ -533,3 +533,82 @@ def test_route_list_dispatch_restores_page2_when_am4_resets_route_action_after_e
     assert result["status"] == "decolagens_confirmadas"
     assert game.clicked == [("101", "890"), ("102", "891"), ("103", "892")]
     assert game.landed == set()
+
+
+def test_route_list_dispatch_restores_page2_when_am4_resets_to_nonempty_page1(tmp_path):
+    """Live Pi behavior (18:23): after a click on page 2, AM4 resets #routeAction to page 1 WITH 1 unrelated row."""
+    reg = RouteRegistry(tmp_path / "routes.json")
+    airports = [endpoint(code=c) for c in ("QHP", "GRU", "EPR", "ICN", "TXL", "SSG")]
+    reg.record("101", "21-400-16", "MC-21-400", airports[0], airports[1], source="game")
+    reg.record("102", "21-400-22", "MC-21-400", airports[2], airports[3], source="game")
+    reg.record("103", "PP-165-2", "MC-21-400", airports[4], airports[5], source="game")
+
+    class ResetToNonEmptyPage1Game:
+        stopping = False
+        dry_run = False
+
+        def __init__(self):
+            self.page = 0
+            self.landed = {"101", "102", "103"}
+            self.inflight = set()
+            self.rows_by_id = {
+                "101": native_row("101", "890"),
+                "102": native_row("102", "891"),
+                "103": native_row("103", "892"),
+            }
+            self.unrelated_page1_row = native_row("999", "9990")
+            self.clicked = []
+            self.ajax_urls = []
+            self.driver = self
+
+        def _current_rows(self):
+            if self.page == 0:
+                return [self.unrelated_page1_row]  # Non-empty page 1 (1 unrelated row)!
+            return [self.rows_by_id[i] for i in ("101", "102", "103") if i in self.landed]
+
+        def ajax(self, url, target, timeout=12):
+            self.ajax_urls.append(url)
+            self.page = 1 if "start=20" in url else 0
+
+        def js(self, script, *args):
+            if "pagination" in script and "routes.php?start=" in script:
+                return "routes.php?start=20&sort=" if self.page == 0 else None
+            if 'const elements = [document.getElementById("runme")' in script:
+                return {"fingerprint": "0:abcd", "reason": "nao_informado"}
+            if "data-am4-safe-route-depart" in script:
+                return True
+            if "routeMainList" in script and "routesContainer" in script:
+                return self._current_rows()
+            if "#landedList [id^='flightStatus']" in script:
+                return [{"id": i, "native_actions": []} for i in sorted(self.landed)]
+            raise AssertionError(f"unexpected JS: {script[:80]}")
+
+        def execute_script(self, script, aircraft_id=None):
+            if 'const elements = [document.getElementById("runme")' in script:
+                return {"fingerprint": "0:abcd", "reason": "nao_informado"}
+            return aircraft_id in self.inflight
+
+        def find_element(self, by, locator):
+            game = self
+            row = [r for r in game._current_rows() if r["route_id"] in locator][0]
+
+            class Btn:
+                def click(self):
+                    game.clicked.append((row["aircraft_id"], row["route_id"]))
+                    game.landed.remove(row["aircraft_id"])
+                    game.inflight.add(row["aircraft_id"])
+                    # AM4 #runme reloads #routeAction back to page 1 (which now has 1 unrelated row)!
+                    game.page = 0
+
+            return Btn()
+
+        def count(self, name):
+            assert name == "departures"
+
+    game = ResetToNonEmptyPage1Game()
+    approved = [d for d in plan_dispatch(["101", "102", "103"], reg.snapshot()) if d.approved]
+    result = route_list_dispatch(game, reg, approved)
+    assert result["departed"] == 3
+    assert result["status"] == "decolagens_confirmadas"
+    assert game.clicked == [("101", "890"), ("102", "891"), ("103", "892")]
+    assert game.landed == set()

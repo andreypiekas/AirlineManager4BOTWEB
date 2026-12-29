@@ -364,11 +364,16 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                     continue
 
                 # The live route row could have changed since the first read.
-                # AM4's #runme after a departure often resets #routeAction back to empty
-                # page 1; when that happens on a paginated page, restore current_page_url
-                # before concluding the aircraft/route binding changed.
+                # AM4's #runme after a departure often resets #routeAction back to page 1
+                # (with 0, 1, or more unrelated rows). When this aircraft disappeared from
+                # #routeAction while on a paginated page, restore current_page_url before
+                # concluding the aircraft/route binding changed.
                 all_latest = collect_route_rows(bot)
-                if not all_latest and current_page_url and callable(ajax_fn) and same_page_restores < 25:
+                latest = [
+                    item for item in all_latest
+                    if str(item.get("aircraft_id") or "") == aircraft_id
+                ]
+                if not latest and current_page_url and callable(ajax_fn) and same_page_restores < 30:
                     same_page_restores += 1
                     try:
                         ajax_fn(current_page_url, "routeAction", timeout=12)
@@ -376,10 +381,6 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                     except WebDriverException:
                         pass
                     break
-                latest = [
-                    item for item in all_latest
-                    if str(item.get("aircraft_id") or "") == aircraft_id
-                ]
                 pending.pop(aircraft_id, None)
                 handled_ids.add(aircraft_id)
                 if len(latest) != 1 or not native_route_button(aircraft_id, latest[0]):
@@ -486,15 +487,22 @@ def route_list_dispatch(bot, registry, eligible: list, *, limit: int = 100) -> d
                     "(aeronave ID %s, rota ID %s).",
                     decision.registration, aircraft_id, row["route_id"],
                 )
-                # AM4's server script frequently reloads routes.php (empty page 1) after
-                # confirming a single departure. Restore current_page_url immediately so
-                # the remaining approved aircraft on this page depart without dropping.
-                if pending and current_page_url and callable(ajax_fn) and same_page_restores < 25:
+                # AM4's server script frequently reloads routes.php (page 1, with 0 or more
+                # unrelated rows) after confirming a single departure. If none of the other
+                # pending aircraft from this page remain visible, restore current_page_url
+                # immediately so all remaining approved aircraft on this page depart.
+                if pending and current_page_url and callable(ajax_fn) and same_page_restores < 30:
                     try:
                         post_rows = collect_route_rows(bot)
                     except WebDriverException:
                         post_rows = []
-                    if not post_rows:
+                    post_ids = {
+                        str(item.get("aircraft_id") or "")
+                        for item in post_rows
+                        if isinstance(item, dict)
+                    }
+                    remaining_on_page = {aid for aid in matching_rows if aid in pending}
+                    if not post_rows or (remaining_on_page and not (remaining_on_page & post_ids)):
                         same_page_restores += 1
                         try:
                             ajax_fn(current_page_url, "routeAction", timeout=12)
