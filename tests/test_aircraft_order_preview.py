@@ -397,13 +397,15 @@ def test_worker_links_the_native_receipt_to_the_single_submitted_order(assisted,
     monkeypatch.setattr(InvestmentPolicy, "from_config", lambda _: assisted.executor.policy)
     assisted_aircraft_order.reconcile_submitted_aircraft(bot)
     intent = assisted.journal.get(result["intent_key"])
-    assert intent["state"] == ("CONFIRMED" if case in {"complete", "late_delivery"} else "UNKNOWN")
-    if case in {"complete", "late_delivery"}:
+    assert intent["state"] == ("CONFIRMED" if case in {"complete", "late_delivery", "no_debit"} else "UNKNOWN")
+    if case in {"complete", "late_delivery", "no_debit"}:
         receipt = assisted.journal.history(result["intent_key"])[-1]["evidence"]
-        assert receipt["source"] == "game_parked_delivery_and_debit"
+        expected_source = "game_active_fleet_registration" if case == "no_debit" else "game_parked_delivery_and_debit"
+        assert receipt["source"] == expected_source
         assert receipt["aircraft_id"] == "21" and receipt["registration"] == "PP-258"
         assert receipt["charged_checkout_cost"] == PRICE and "purchase_id" not in receipt
-        assert receipt["observed_checkout_debit_at"] == intent["observed_checkout_debit_at"]
+        if case != "no_debit":
+            assert receipt["observed_checkout_debit_at"] == intent["observed_checkout_debit_at"]
     assert intent["submit_attempts"] == bot.actions.count("Order") == 1
 
 

@@ -42,6 +42,22 @@ _TRANSITIONS = {
 _RESERVED_STATES = ("APPROVED", "PRECHECKED", "SUBMITTED", "UNKNOWN")
 
 
+def is_verified_in_delivery(intent: Mapping) -> bool:
+    """Return True when an UNKNOWN order is already proven accepted by the game.
+
+    Either its isolated checkout debit was observed within the 120s ledger window
+    OR its unique pre-submit registration was correlated to a new native fleet ID.
+    Orders in APPROVED/PRECHECKED/SUBMITTED or UNKNOWN without either proof stay blocking.
+    """
+    return (
+        intent.get("state") == "UNKNOWN"
+        and (
+            "observed_checkout_debit_at" in intent
+            or bool(intent.get("observed_aircraft_id"))
+        )
+    )
+
+
 class IntentConflict(ValueError):
     """An existing purchase target cannot be re-reserved with a new plan."""
 
@@ -612,7 +628,8 @@ class InvestmentJournal:
                 blocking_in_cycle = conn.execute(
                     "SELECT 1 FROM intents WHERE profile_id=? AND intent_key<>? "
                     "AND (state IN ('APPROVED','PRECHECKED','SUBMITTED') "
-                    "OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL)) LIMIT 1",
+                    "OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL "
+                    "AND observed_aircraft_id IS NULL)) LIMIT 1",
                     (self.profile_id, intent_key),
                 ).fetchone()
                 if blocking_in_cycle is None:
@@ -634,7 +651,8 @@ class InvestmentJournal:
                 commitments = conn.execute(
                     "SELECT plan_json FROM intents WHERE profile_id=? AND intent_key<>? "
                     "AND (state IN ('APPROVED','PRECHECKED','SUBMITTED') "
-                    "OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL) "
+                    "OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL "
+                    "AND observed_aircraft_id IS NULL) "
                     "OR (state='CONFIRMED' AND cycle_id=?))",
                     (self.profile_id, intent_key, cycle_id),
                 )
@@ -702,7 +720,8 @@ class InvestmentJournal:
                 return False
             blocking_query = (
                 "SELECT 1 FROM intents WHERE profile_id=? AND intent_key<>? "
-                "AND (state='SUBMITTED' OR (state='UNKNOWN' AND observed_checkout_debit_at IS NULL)) LIMIT 1"
+                "AND (state='SUBMITTED' OR (state='UNKNOWN' "
+                "AND observed_checkout_debit_at IS NULL AND observed_aircraft_id IS NULL)) LIMIT 1"
                 if allow_debit_verified_in_delivery
                 else "SELECT 1 FROM intents WHERE profile_id=? AND intent_key<>? "
                 "AND state IN ('SUBMITTED', 'UNKNOWN') LIMIT 1"

@@ -20,7 +20,7 @@ from aircraft_order_preview import AircraftPreviewRequest, _prepared_aircraft_or
 from airport_catalog import game_code
 from finance_observations import read_checkout_ledger
 from fleet_commitment_observations import MAX_WINDOW, read_parked_ids, read_pilot_pending
-from investment_journal import InvestmentJournal, _intent_key, _validated_plan
+from investment_journal import InvestmentJournal, _intent_key, _validated_plan, is_verified_in_delivery
 from investment_policy import InvestmentPolicy
 from investment_preflight import validate_aircraft_preflight
 from maintenance_ledger import MaintenanceLedger
@@ -200,7 +200,7 @@ class AssistedAircraftOrder:
             unresolved = self.journal.unresolved()["intents"]
             blocking_prior = (
                 any(
-                    row["intent_key"] != key and "observed_checkout_debit_at" not in row
+                    row["intent_key"] != key and not is_verified_in_delivery(row)
                     for row in unresolved
                 )
                 if allow_autonomous
@@ -453,9 +453,9 @@ def reconcile_submitted_aircraft(bot) -> None:
             break
         prior_state = intent["state"]
         outcome = executor.reconcile(intent["intent_key"])
+        updated = journal.get(intent["intent_key"]) or intent
+        baseline = journal.submission_baseline(intent["intent_key"]) or {}
         if prior_state != "CONFIRMED" and outcome.get("state") == "CONFIRMED":
-            updated = journal.get(intent["intent_key"]) or intent
-            baseline = journal.submission_baseline(intent["intent_key"]) or {}
             history = journal.history(intent["intent_key"])
             last_ev = (history[-1].get("evidence") or {}) if history else {}
             if last_ev.get("source") in ("game_active_fleet_and_debit", "game_active_fleet_registration"):
@@ -472,6 +472,25 @@ def reconcile_submitted_aircraft(bot) -> None:
                 state="CONFIRMED",
                 delivery_confirmed=True,
             )
+        elif (is_verified_in_delivery(updated)
+                and isinstance(updated.get("configuration_yjf"), Mapping)
+                and updated.get("hub_id") and updated.get("destination_id")):
+            try:
+                store = PostDeliveryRoutingStore()
+                if not store.has_plan(intent["intent_key"]):
+                    store.register_plan(
+                        intent_key=str(intent["intent_key"]),
+                        hub_id=str(updated["hub_id"]),
+                        destination_id=str(updated["destination_id"]),
+                        model_id=str(updated.get("model_id") or ""),
+                        engine_id=str(updated.get("engine_id") or ""),
+                        configuration_yjf=updated["configuration_yjf"],
+                        registration=baseline.get("registration"),
+                        aircraft_id=updated.get("observed_aircraft_id"),
+                        optimal_pricing=bool(bot.config.get_bool("options", "optimal_ticket_pricing", False)),
+                    )
+            except Exception:  # noqa: BLE001 - auxiliary routing state must not block reconciliation
+                pass
 
 
 _GAME_ID_RE = re.compile(r"^[1-9][0-9]{0,13}$")

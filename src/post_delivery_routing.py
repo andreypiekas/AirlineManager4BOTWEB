@@ -122,6 +122,13 @@ class PostDeliveryRoutingStore:
                 self._save(rows)
         return changed
 
+    def has_plan(self, intent_key: str) -> bool:
+        key = str(intent_key or "")
+        if not key:
+            return False
+        with _LOCK:
+            return any(row.get("intent_key") == key for row in self._load())
+
     def awaiting(self) -> list[dict[str, Any]]:
         with _LOCK:
             return [row for row in self._load() if row.get("state") == "awaiting_delivery"]

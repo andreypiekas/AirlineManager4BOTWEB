@@ -721,3 +721,148 @@ def test_reconcile_unknown_without_isolated_debit_via_active_fleet_registration(
     assert settled["state"] == "CONFIRMED"
     assert settled["observed_aircraft_id"] == "26395412"
     assert journal.unresolved()["count"] == 0
+
+
+def test_unknown_with_observed_aircraft_id_unblocks_g4_swap_and_registers_post_delivery(isolated_g4, monkeypatch):
+    """An UNKNOWN in-delivery order with observed_aircraft_id (missed 120s debit) must NOT block G4 or model_swap."""
+    import assisted_aircraft_order as aao
+    import autonomous_aircraft_order as g4
+    import fleet_automation as fa
+    from investment_journal import is_verified_in_delivery
+    from post_delivery_routing import PostDeliveryRoutingStore
+
+    cfg = AppConfig()
+    cfg.set("investment", "planning_enabled", "on")
+    cfg.set("investment", "mode", "autonomous")
+    cfg.set("investment", "auto_buy_aircraft", "on")
+    cfg.set("investment", "max_single_investment", "230000000")
+    cfg.set("investment", "max_daily_spend", "4600000000")
+    cfg.set("investment", "max_cycle_spend", "230000000")
+    cfg.set("investment", "max_acquisitions_per_day", "20")
+    cfg.set("settings", "goal_model", "A380-800")
+    cfg.set("settings", "cash_reserve", "100000")
+    cfg.set("options", "optimal_ticket_pricing", "on")
+    cfg.save()
+
+    journal = InvestmentJournal(profile_id=isolated_g4.label)
+    plan1 = {
+        "plan_id": "plan-pp354",
+        "kind": "aircraft",
+        "snapshot_id": "sha256:" + "2" * 64,
+        "hub_id": "465",
+        "model_id": "2",
+        "engine_id": "7",
+        "origin_id": "465",
+        "destination_id": "1023",
+        "configuration_yjf": {"y": 135, "j": 180, "f": 35},
+        "checkout_cost": 216_879_503,
+        "estimated_cost": 216_879_503,
+        "capital_costs": {
+            "aircraft_cost": 216_879_503, "engine_delta_cost": 0, "hub_cost": 0,
+            "route_fee": 0, "hangar_cost": 0, "other_fees": 0, "total_investment": 216_879_503,
+        },
+    }
+    reg1, _ = journal.register(plan1)
+    key1 = reg1["intent_key"]
+
+    owner1 = "b" * 32
+    assert journal.acquire_executor(owner1)
+    assert journal.approve_in_cycle(key1, owner1, 230_000_000) is None
+    assert journal.transition(key1, "APPROVED", "PRECHECKED")
+    now = time.time()
+    assert journal.claim_submission(
+        key1, owner1,
+        baseline={
+            "company_id": "27631823",
+            "delivery_hub_id": "24118947",
+            "fleet_ids": ["100", "101"],
+            "observed_at": now - 5.0,
+            "registration": "PP-354",
+            "cash": 245_755_362,
+            "ledger_rows": ["0" * 64],
+            "ledger_observed_at": now - 2.0,
+        },
+    )
+    assert journal.transition(key1, "SUBMITTED", "UNKNOWN")
+    assert journal.release_executor(owner1)
+
+    # Without debit AND without observed_aircraft_id: MUST stay blocking!
+    assert is_verified_in_delivery(journal.get(key1)) is False
+    bot_swap = SimpleNamespace(config=cfg)
+    ok_before, reason_before, _ = fa.check_replacement_buy_readiness(
+        bot_swap, buy_model="A380-800", free_cash=588_000_000, now=now + 300,
+    )
+    assert ok_before is False and reason_before == "intencao_anterior_pendente"
+
+    # Simulate reconcile discovering PP-354 (27500555) still in Pending delivery (past 120s debit window)
+    with sqlite3.connect(journal.path) as conn, conn:
+        conn.execute("UPDATE intents SET updated_at = updated_at - 300 WHERE intent_key=?", (key1,))
+        conn.execute("UPDATE events SET observed_at = observed_at - 300 WHERE intent_key=?", (key1,))
+
+    bot_rec = SimpleNamespace(
+        config=cfg,
+        stopping=False,
+        dry_run=False,
+        _observation_only=False,
+        _observation_company_id="27631823",
+        _require_observation_session=lambda: None,
+        _verify_observation_company=lambda: None,
+        open_popup=lambda *a, **kw: None,
+        close_popup=lambda **kw: None,
+        notify=lambda *a, **kw: True,
+    )
+    now2 = time.time()
+    monkeypatch.setattr(aao, "read_parked_ids", lambda _b: [])
+    monkeypatch.setattr(aao, "read_pilot_pending", lambda _b, baseline=True: {
+        "company_id": "27631823",
+        "profile_id": isolated_g4.label,
+        "observed_at": now2 - 1.0,
+        "observed_until": now2,
+        "fleet_ids": ["100", "101", "27500555"],
+        "registrations_by_id": {"100": "PP-100", "101": "PP-101", "27500555": "PP-354"},
+        "pending": {"rows": [{"id": "27500555", "status": "delivery", "registration": "PP-354"}]},
+    })
+
+    aao.reconcile_submitted_aircraft(bot_rec)
+
+    after = journal.get(key1)
+    assert after["state"] == "UNKNOWN"
+    assert "observed_checkout_debit_at" not in after
+    assert after["observed_aircraft_id"] == "27500555"
+    assert is_verified_in_delivery(after) is True
+
+    # Missing post-delivery routing plan must have been registered automatically during reconcile
+    store = PostDeliveryRoutingStore()
+    assert store.has_plan(key1) is True
+    pdp = store.lookup_for_aircraft(aircraft_id="27500555")
+    assert pdp is not None and pdp["registration"] == "PP-354" and pdp["hub_id"] == "465" and pdp["destination_id"] == "1023"
+
+    # Both model_swap preflight, G4, and InvestmentJournal (autonomous flags) must now pass intencao_anterior_pendente
+    ok_swap, reason_swap, _ = fa.check_replacement_buy_readiness(
+        bot_swap, buy_model="A380-800", free_cash=588_000_000, now=now2 + 10,
+    )
+    assert reason_swap != "intencao_anterior_pendente"
+
+    bot_g4 = SimpleNamespace(
+        config=cfg,
+        stopping=False,
+        dry_run=False,
+        _observation_only=False,
+        stats=lambda: SimpleNamespace(hangar_free=0),
+        read_money=lambda: 588_000_000,
+    )
+    res_g4 = g4.evaluate_and_execute_autonomous_aircraft(bot_g4, min_interval_seconds=0)
+    assert res_g4["reason"] == "hangar_sem_vaga_confirmada"
+
+    plan2 = {**plan1, "plan_id": "plan-pp355", "destination_id": "2044"}
+    reg2, _ = journal.register(plan2)
+    key2 = reg2["intent_key"]
+    owner2 = "c" * 32
+    assert journal.acquire_executor(owner2)
+    assert journal.approve_in_cycle(key2, owner2, 230_000_000) == "limite_ciclo_esgotado"
+    assert journal.approve_in_cycle(key2, owner2, 230_000_000, ignore_debit_verified_in_delivery=True) is None
+    assert journal.transition(key2, "APPROVED", "PRECHECKED")
+    assert journal.claim_submission(key2, owner2) is False
+    assert journal.claim_submission(key2, owner2, allow_debit_verified_in_delivery=True) is True
+    assert journal.release_executor(owner2)
+

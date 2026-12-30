@@ -56,7 +56,7 @@ from engine_catalog import EngineCatalogRegistry
 from flight_history_calibration import FlightHistoryCalibrator
 from gamemode import EASY
 from hub_registry import HubRegistry
-from investment_journal import InvestmentJournal
+from investment_journal import InvestmentJournal, is_verified_in_delivery
 from investment_policy import InvestmentPolicy
 from maintenance_ledger import MaintenanceLedger
 from notify import esc
@@ -404,7 +404,7 @@ def evaluate_and_execute_autonomous_aircraft(
     existing_journal = InvestmentJournal.read_existing(since=ts - 86400)
     unverified_intents = [
         row for row in (existing_journal.get("intents") or ())
-        if "observed_checkout_debit_at" not in row
+        if not is_verified_in_delivery(row)
     ]
     if unverified_intents:
         return _save_autonomous_status(

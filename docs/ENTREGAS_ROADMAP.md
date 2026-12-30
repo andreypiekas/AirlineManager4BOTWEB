@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-29 — Desbloqueio de Troca de Modelo e G4 Autônomo com Pedido em Entrega Confirmado por `observed_aircraft_id`
+
+- **Diagnóstico ao vivo no Raspberry Pi (`22h35–22h38`):** `PP-354` (`observed_aircraft_id="27500555"`, A380-800 `TXL → BJM`, comprado às `19h50:59` por `US$ 216.879.503` logo após a venda de `PP-118-2`) ficou em `state="UNKNOWN"` durante a entrega de 5h com `observed_checkout_debit_at=NULL` (janela isolada de 120s perdida sob Boost 4x), embora `observed_aircraft_id="27500555"` já estivesse comprovado na frota/entrega (`Pending delivery: 1`). Como os gates de entrega contínua verificavam apenas `observed_checkout_debit_at`, travaram `model_swap` e `G4` em `intencao_anterior_pendente` mesmo com `US$ 588,27M` livres; além disso, `PP-354` ficou sem registro em `post_delivery_plans.json` porque o ID da aeronave só foi correlacionado na conciliação seguinte.
+- **Implementação (`src/investment_journal.py`, `src/post_delivery_routing.py`, `src/assisted_aircraft_order.py`, `src/autonomous_aircraft_order.py`, `src/fleet_automation.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229d`, `tests/test_autonomous_aircraft_order.py`, `tests/test_aircraft_order_preview.py`):**
+  - Introduzido `is_verified_in_delivery(intent)` em `investment_journal.py` considerando `UNKNOWN` verificado quando houver `observed_checkout_debit_at` **ou** `observed_aircraft_id`, aplicado nos 5 pontos do modo autônomo/troca (mantendo G3 estrito, pedidos sem comprovação e tetos de 24h inalterados).
+  - Adicionado `PostDeliveryRoutingStore.has_plan()` e registro automático do plano pós-entrega em `reconcile_submitted_aircraft()` quando a conciliação descobre `observed_aircraft_id` em entrega, além de exibição **`EM ENTREGA` / `Frota ✓ (#id)`** em `cockpit120.js`.
+- Validado com novo teste de regressão reproduzindo exatamente o cenário de `PP-354` + suíte completa de compras/journal/automação (**72/72 pytest**), `node --check`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Aguardando autorização explícita do operador para sincronizar na `main` e implantar no Raspberry Pi.
+
 ## 2026-12-29 — Cobertura Total das Rotas Sem Demanda (`blocked_aircraft[:500]`, Troca Fora do Hub → Hub Próprio e Tetos `30/300`)
 
 - **Auditoria ao vivo após deploy de `melhorias120-tempreroute-arm64` (`19h21`):** havia `107` aeronaves retidas sem demanda (com `13` já em rota temporária ativa), porém `dispatch_profitability.py` truncava `blocked_aircraft` em `50` itens (ocultando `57` aeronaves), `boost_temp_reroute.py` ignorava aeronaves paradas na ponta fora do hub e o teto do plano era `10`/ciclo e `100` simultâneas.

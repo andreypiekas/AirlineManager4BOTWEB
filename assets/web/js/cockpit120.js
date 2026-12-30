@@ -1601,8 +1601,9 @@
         const line = el("tr");
         const tdState = el("td");
         const st = ord.state || "—";
-        const cls = st === "CONFIRMED" ? "c120-ok" : (ord.isolated_checkout_debit ? "c120-warning" : "c120-blocked");
-        const stLabel = st === "CONFIRMED" ? "CONFIRMADO" : (ord.isolated_checkout_debit ? "EM ENTREGA" : st);
+        const verifiedDelivery = Boolean(ord.isolated_checkout_debit || ord.observed_aircraft_id);
+        const cls = st === "CONFIRMED" ? "c120-ok" : (verifiedDelivery ? "c120-warning" : "c120-blocked");
+        const stLabel = st === "CONFIRMED" ? "CONFIRMADO" : (verifiedDelivery ? "EM ENTREGA" : st);
         tdState.appendChild(el("span", "c120-badge " + cls, stLabel));
         line.appendChild(tdState);
         line.appendChild(el("td", "", ord.model_name || "—"));
@@ -1611,7 +1612,10 @@
         const cab = ord.configuration_yjf || {};
         line.appendChild(el("td", "", (cab.y ?? 0) + "Y/" + (cab.j ?? 0) + "J/" + (cab.f ?? 0) + "F"));
         line.appendChild(el("td", "", fmtUsd(ord.checkout_cost)));
-        line.appendChild(el("td", "", ord.isolated_checkout_debit ? "Confirmado ✓" : "Pendente"));
+        const proofTxt = ord.isolated_checkout_debit
+          ? "Confirmado ✓"
+          : (ord.observed_aircraft_id ? "Frota ✓ (#" + ord.observed_aircraft_id + ")" : "Pendente");
+        line.appendChild(el("td", "", proofTxt));
         const ts = ord.updated_at ? new Date(ord.updated_at * 1000).toLocaleString("pt-BR") : "—";
         line.appendChild(el("td", "", ts));
         tbody.appendChild(line);
@@ -1805,7 +1809,12 @@
       buyResultMsg.textContent = "Enviando encomenda única G3 ao jogo... aguarde a conferência do extrato.";
       try {
         const res = await postJson("/api/admin/assisted-aircraft-order", preparedOrderPayload);
-        const ok = res.state === "CONFIRMED" || res.state === "SUBMITTED" || res.isolated_checkout_debit === true;
+        const ok = (
+          res.state === "CONFIRMED"
+          || res.state === "SUBMITTED"
+          || res.isolated_checkout_debit === true
+          || Boolean(res.observed_aircraft_id)
+        );
         buyResultMsg.className = "c120-status-msg " + (ok ? "ok" : "err");
         if (ok) {
           buyResultMsg.textContent = "Encomenda enviada! Estado: " + res.state

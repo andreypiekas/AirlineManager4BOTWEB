@@ -1,5 +1,17 @@
 # DOING — Registro de Alterações
 
+## 2026-12-29 — Desbloqueio de Troca de Modelo e G4 Autônomo com Pedido em Entrega Confirmado por `observed_aircraft_id`
+
+- **Causa raiz comprovada ao vivo no Raspberry Pi (`22h35–22h38`):**
+  - Após a troca de `PP-118-2` (`19h37`) e a compra autônoma de `PP-354` (`27500555`, A380-800 `TXL → BJM`, `US$ 216.879.503` às `19h50:59`), a janela isolada de `120s` do extrato (`observed_checkout_debit_at`) não fechou (embora o saldo tenha caído exatamente `-$216.879.503` de `$245.755.362` para `$28.875.859`).
+  - A conciliação já havia identificado e persistido **`observed_aircraft_id = "27500555"`** na frota/entrega (`Pending delivery: 1`), mas os 5 pontos de validação de entrega contínua (`investment_journal.py`, `assisted_aircraft_order.py`, `autonomous_aircraft_order.py`, `fleet_automation.py`) checavam apenas `observed_checkout_debit_at` — travando tanto a **Troca de Modelo** quanto o **G4 Autônomo** com `intencao_anterior_pendente` durante todas as 5 horas de entrega mesmo com `US$ 588,27M` em caixa.
+  - Adicionalmente, quando `observed_aircraft_id` era descoberto apenas na conciliação posterior (`reconcile_submitted_aircraft`), o plano de rota pós-entrega (`PostDeliveryRoutingStore`) não era registrado.
+- **Correções aplicadas (`src/investment_journal.py`, `src/post_delivery_routing.py`, `src/assisted_aircraft_order.py`, `src/autonomous_aircraft_order.py`, `src/fleet_automation.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261229d`, `tests/test_autonomous_aircraft_order.py`, `tests/test_aircraft_order_preview.py`):**
+  - Criado helper único `is_verified_in_delivery(intent)` em `src/investment_journal.py` (verdadeiro apenas para `state == "UNKNOWN"` com `observed_checkout_debit_at` **ou** `observed_aircraft_id`), aplicado em `approve_in_cycle`, `claim_submission` (somente flags autônomas; G3 estrito segue intacto), `AssistedAircraftOrder.run`, `evaluate_and_execute_autonomous_aircraft` e `check_replacement_buy_readiness`.
+  - Pedidos `APPROVED`/`PRECHECKED`/`SUBMITTED` ou `UNKNOWN` sem débito **nem** `observed_aircraft_id` continuam bloqueando rigorosamente, e os tetos/limites de 24h seguem contabilizando 100% dos pedidos em entrega.
+  - `reconcile_submitted_aircraft()` agora registra automaticamente o plano faltante em `PostDeliveryRoutingStore` (`has_plan()`) assim que um pedido em entrega tem `observed_aircraft_id` (ou débito) comprovado — garantindo que `PP-354` receba sua rota `TXL → BJM` ao chegar.
+  - Tabela de pedidos em `cockpit120.js` (`?v=20261229d`) exibe badge **`EM ENTREGA`** e **`Frota ✓ (#id)`** quando confirmado via `observed_aircraft_id`.
+
 ## 2026-12-29 — Cobertura Total das Rotas Sem Demanda (`blocked_aircraft[:500]`, Troca Fora do Hub → Hub Próprio e Tetos `30/300`)
 
 - **Auditoria ao vivo no Raspberry Pi (`19h21`):**
