@@ -1,5 +1,18 @@
 # DOING — Registro de Alterações
 
+## 2026-12-30 — Manutenção & A-check em Massa Sincronizados (Parada Geral / Ondas Automáticas)
+
+- **Motivação:** No Airline Manager 4, colocar aeronaves em manutenção/A-check 1 por 1 ao longo do dia mantém a fila `Pending` sempre populada e aciona o bug antigo do jogo que esconde a página 1 de `Fleet → Routes`.
+- **Implementação (`src/maintenance_batch.py`, `src/maintenance.py`, `src/bot.py`, `src/web.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261230a`, `tests/test_maintenance_batch.py`):**
+  - **Motor de ondas sincronizadas (`MaintenanceBatchStore`, `execute_maintenance_wave`, `maybe_trigger_auto_wave`):**
+    - Suporta disparo **manual imediato** (`POST /api/fleet/maintenance-batch/start`, acordando o bot via `run_now()`) e **ondas automáticas** (dispara quando ≥ `N` aeronaves atingirem os limites ou se alguma entrar em nível crítico, suprimindo reparos/A-checks avulsos 1 por 1 entre ondas quando habilitado).
+    - Permite escolher **o tipo** (`Reparo + A-check juntos`, `Somente Reparo` ou `Somente A-check`) e **o escopo** (`Toda a frota` para alinhar todas juntas ou `Apenas acima dos limites`).
+    - No modo `both` (Reparo + A-check), agenda o A-check primeiro e evita cobrar reparo duplicado na mesma aeronave (já que o A-check zera o desgaste no AM4), além de registrar IDs já atendidos para nunca repetir uma aeronave na mesma onda.
+  - **Parada Geral inteligente sem deadlock (`Bot._depart_all`):**
+    - Enquanto `hold_departures=True` estiver ativa, segura todas as decolagens gerais; porém, se alguma aeronave-alvo ainda estiver pousada fora da base (`DEST`), libera **apenas** esse voo de retorno ao hub via `selective_dispatch(..., extra_blocked=...)` para que ela volte à base e entre na manutenção junto com o restante da frota.
+    - Libera as decolagens automaticamente ao concluir a onda, ao atingir o tempo máximo de segurança (`max_hold_minutes`) ou ao clicar em **Cancelar onda ativa**.
+  - **Painel web (`4E · Manutenção & A-check em Massa` em `06/ Compra de Aeronaves → Hangar, Troca & Rotas`):** badges ao vivo da frota/onda, controles de disparo manual, cancelamento, configuração do modo automático em lote e histórico das últimas ondas.
+
 ## 2026-12-29 — Desbloqueio de Troca de Modelo e G4 Autônomo com Pedido em Entrega Confirmado por `observed_aircraft_id`
 
 - **Causa raiz comprovada ao vivo no Raspberry Pi (`22h35–22h38`):**

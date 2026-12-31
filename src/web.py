@@ -797,6 +797,83 @@ class WebDashboard:
             "boost_reroute": store.report(),
         }
 
+    def maintenance_batch(self) -> dict:
+        from maintenance_batch import MaintenanceBatchStore
+
+        fleet = self.bot.recent_fleet(max_age=3600) if hasattr(self.bot, "recent_fleet") else None
+        repair_at = self.cfg.get_int("settings", "repair_wear_pct", 50)
+        check_at = self.cfg.get_int("settings", "check_hours_min", 10)
+        return MaintenanceBatchStore().report(
+            fleet=fleet,
+            repair_wear_pct=repair_at,
+            check_hours_min=check_at,
+        )
+
+    def update_maintenance_batch(self, payload: dict) -> tuple[int, dict]:
+        from maintenance_batch import MaintenanceBatchStore
+
+        try:
+            store = MaintenanceBatchStore()
+            store.save_plan(payload)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        return HTTPStatus.OK, {
+            "ok": True,
+            "message": "Configurações de manutenção em massa salvas.",
+            "maintenance_batch": self.maintenance_batch(),
+        }
+
+    def start_maintenance_batch(self, payload: dict) -> tuple[int, dict]:
+        from maintenance_batch import MaintenanceBatchStore
+
+        mode = str(payload.get("mode") or "both").strip().lower()
+        scope = str(payload.get("scope") or "all").strip().lower()
+        hold_departures = bool(payload.get("hold_departures", True))
+        max_hold_minutes = payload.get("max_hold_minutes")
+        try:
+            store = MaintenanceBatchStore()
+            wave = store.start_wave(
+                mode=mode,
+                scope=scope,
+                hold_departures=hold_departures,
+                max_hold_minutes=max_hold_minutes,
+                source="manual",
+            )
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)}
+        if hasattr(self.bot, "run_now"):
+            try:
+                self.bot.run_now()
+            except Exception:  # noqa: BLE001
+                pass
+        return HTTPStatus.OK, {
+            "ok": True,
+            "message": "Onda de manutenção em massa iniciada! O bot já foi acionado para o próximo ciclo.",
+            "wave": wave,
+            "maintenance_batch": self.maintenance_batch(),
+        }
+
+    def cancel_maintenance_batch(self) -> tuple[int, dict]:
+        from maintenance_batch import MaintenanceBatchStore
+
+        cancelled = MaintenanceBatchStore().cancel_wave()
+        if cancelled is None:
+            return HTTPStatus.OK, {
+                "ok": True,
+                "message": "Nenhuma onda de manutenção ativa para cancelar.",
+                "maintenance_batch": self.maintenance_batch(),
+            }
+        if hasattr(self.bot, "run_now"):
+            try:
+                self.bot.run_now()
+            except Exception:  # noqa: BLE001
+                pass
+        return HTTPStatus.OK, {
+            "ok": True,
+            "message": "Onda de manutenção cancelada e decolagens normais liberadas.",
+            "maintenance_batch": self.maintenance_batch(),
+        }
+
     def delivery_hub_options(self, payload: dict) -> tuple[int, dict]:
         model_id = payload.get("model_id", "2")
         if (not set(payload) <= {"model_id"} or type(model_id) is not str
@@ -1784,6 +1861,8 @@ class WebDashboard:
                     return self._json(dashboard.fleet_automation())
                 if url.path == "/api/fleet/boost-reroute":
                     return self._json(dashboard.boost_temp_reroute())
+                if url.path == "/api/fleet/maintenance-batch":
+                    return self._json(dashboard.maintenance_batch())
                 if url.path == "/api/hubs/external-ranking":
                     params = parse_qs(url.query)
                     raw_lim = params.get("limit", ["25"])[0]
@@ -1849,6 +1928,9 @@ class WebDashboard:
                     "/api/staff/training", "/api/staff/training/refresh",
                     "/api/fleet/automation",
                     "/api/fleet/boost-reroute", "/api/fleet/boost-reroute/restore",
+                    "/api/fleet/maintenance-batch",
+                    "/api/fleet/maintenance-batch/start",
+                    "/api/fleet/maintenance-batch/cancel",
                 )
                 if (not self._allowed(require_token=admin_probe,
                                       allow_query_token=not (admin_probe or protected_action))
@@ -1920,6 +2002,15 @@ class WebDashboard:
                     return self._json(report, status)
                 elif path == "/api/fleet/boost-reroute/restore":
                     status, report = dashboard.request_boost_temp_reroute_restore(payload)
+                    return self._json(report, status)
+                elif path == "/api/fleet/maintenance-batch":
+                    status, report = dashboard.update_maintenance_batch(payload)
+                    return self._json(report, status)
+                elif path == "/api/fleet/maintenance-batch/start":
+                    status, report = dashboard.start_maintenance_batch(payload)
+                    return self._json(report, status)
+                elif path == "/api/fleet/maintenance-batch/cancel":
+                    status, report = dashboard.cancel_maintenance_batch()
                     return self._json(report, status)
                 elif path == "/api/routes":
                     ok, message = dashboard.update_routes(payload)

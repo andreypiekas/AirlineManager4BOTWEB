@@ -1,5 +1,15 @@
 # Histórico de entregas do roadmap
 
+## 2026-12-30 — Manutenção & A-check em Massa Sincronizados (Parada Geral + Ondas Automáticas)
+
+- **Contexto:** Contorno definitivo para o bug do AM4 na página 1 de `Fleet → Routes` causado por aeronaves em manutenção pendente ao longo do dia.
+- **Implementação (`src/maintenance_batch.py`, `src/maintenance.py`, `src/bot.py`, `src/web.py`, `assets/web/js/cockpit120.js`, `assets/web/index.html` `?v=20261230a`, `tests/test_maintenance_batch.py`):**
+  - Criado `MaintenanceBatchStore` (`data/maintenance_batch.json`, escrita atômica, estritamente opt-in por padrão) com modos **`repair`**, **`check`** e **`both`** (A-check primeiro sem cobrança duplicada de reparo) e escopos **`all`** (toda a frota) ou **`thresholds`** (acima dos limites `repair_wear_pct` / `check_hours_min`).
+  - Suporte a **disparo manual sob demanda** (`POST /api/fleet/maintenance-batch/start`, acionando `bot.run_now()`), **cancelamento imediato** (`POST /api/fleet/maintenance-batch/cancel`) e **modo automático em ondas/lotes** (`GET/POST /api/fleet/maintenance-batch`) com opção de bloquear manutenções avulsas 1 por 1 entre ondas e gatilho de segurança para nível crítico (`wear ≥ max(repair+20, 75)` ou `hours ≤ 0`).
+  - **Parada Geral inteligente em `Bot._depart_all()`:** segura todas as decolagens enquanto houver aeronaves-alvo fora da base, liberando seletivamente apenas o retorno à base de aeronaves-alvo pousadas em destino externo (evitando deadlock) e retomando tudo automaticamente ao concluir ou vencer `max_hold_minutes`.
+  - Nova seção **`4E · Manutenção & A-check em Massa (Parada Geral)`** no painel web (`?v=20261230a`).
+- Validado com 5 novos testes unitários/integração/HTTP (`tests/test_maintenance_batch.py`) + suíte de decolagem e automação (**37/37 pytest**), `node --check`, `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Aguardando autorização explícita do operador para sincronizar na `main` e implantar no Raspberry Pi.
+
 ## 2026-12-29 — Desbloqueio de Troca de Modelo e G4 Autônomo com Pedido em Entrega Confirmado por `observed_aircraft_id`
 
 - **Diagnóstico ao vivo no Raspberry Pi (`22h35–22h38`):** `PP-354` (`observed_aircraft_id="27500555"`, A380-800 `TXL → BJM`, comprado às `19h50:59` por `US$ 216.879.503` logo após a venda de `PP-118-2`) ficou em `state="UNKNOWN"` durante a entrega de 5h com `observed_checkout_debit_at=NULL` (janela isolada de 120s perdida sob Boost 4x), embora `observed_aircraft_id="27500555"` já estivesse comprovado na frota/entrega (`Pending delivery: 1`). Como os gates de entrega contínua verificavam apenas `observed_checkout_debit_at`, travaram `model_swap` e `G4` em `intencao_anterior_pendente` mesmo com `US$ 588,27M` livres; além disso, `PP-354` ficou sem registro em `post_delivery_plans.json` porque o ID da aeronave só foi correlacionado na conciliação seguinte.

@@ -3623,6 +3623,118 @@
     bBox.appendChild(brActiveWrap);
     sec.appendChild(bBox);
 
+    // --- 4E: Synchronized Bulk Maintenance & A-check ("Parada Geral") ---
+    const mbBox = el("div", "c120-subpanel");
+    mbBox.id = "maintenanceBatchPanel";
+    mbBox.appendChild(el("h3", "", "4E · Manutenção & A-check em Massa (Parada Geral)"));
+    mbBox.appendChild(el(
+      "p",
+      "c120-card-sub",
+      "Evita o bug da 1ª tela do Fleet colocando todas as aeronaves elegíveis em reparo e/ou A-check ao mesmo tempo (manual sob demanda ou em ondas automáticas), com opção de Parada Geral para segurar decolagens até todas entrarem juntas."
+    ));
+    const mbMetaRow = el("div", "c120-train-meta");
+    mbMetaRow.style.marginBottom = "10px";
+    mbBox.appendChild(mbMetaRow);
+
+    const mbWaveBanner = el("div", "c120-card-sub");
+    mbWaveBanner.style.marginBottom = "10px";
+    mbBox.appendChild(mbWaveBanner);
+
+    // Manual one-click wave launcher
+    const mbNowTitle = el("h4", "", "Disparo imediato (manual)");
+    mbNowTitle.style.margin = "8px 0 6px";
+    mbBox.appendChild(mbNowTitle);
+    const mbNowGrid = el("div", "c120-form-grid");
+    const fMbNowMode = makeField("O que executar agora", "select", { id: "faMbNowMode" });
+    for (const [val, txt] of [
+      ["both", "Reparo + A-check juntos (A-check já zera desgaste)"],
+      ["repair", "Somente Reparo (desgaste)"],
+      ["check", "Somente A-check"],
+    ]) {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = txt;
+      fMbNowMode.inp.appendChild(o);
+    }
+    const fMbNowScope = makeField("Quais aeronaves entram", "select", { id: "faMbNowScope" });
+    for (const [val, txt] of [
+      ["all", "Toda a frota (alinhar todas juntas)"],
+      ["thresholds", "Apenas acima dos limites configurados (desgaste / horas)"],
+    ]) {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = txt;
+      fMbNowScope.inp.appendChild(o);
+    }
+    const fMbNowHoldMin = makeField("Tempo máx. da Parada Geral (min)", "number", { id: "faMbNowHoldMin", min: 15, max: 720, step: 15 });
+    fMbNowHoldMin.inp.value = "180";
+    const ckMbNowHold = makeCheckRow("faMbNowHold", "Parada Geral (segurar decolagens até todas voltarem à base)", "Permite apenas voos de retorno ao hub das aeronaves pendentes; libera tudo ao concluir");
+    ckMbNowHold.inp.checked = true;
+    mbNowGrid.append(fMbNowMode.wrap, fMbNowScope.wrap, fMbNowHoldMin.wrap, ckMbNowHold.lbl);
+    mbBox.appendChild(mbNowGrid);
+
+    const mbNowActRow = el("div", "c120-actions");
+    const btnStartMb = elIcon("button", "c120-btn c120-btn-primary", "wrench", "Iniciar manutenção em massa agora", true);
+    btnStartMb.type = "button";
+    btnStartMb.setAttribute("data-fa-action", "start-maint-batch");
+    const btnCancelMb = elIcon("button", "c120-btn c120-btn-sm c120-btn-danger", "x", "Cancelar onda ativa", true);
+    btnCancelMb.type = "button";
+    btnCancelMb.setAttribute("data-fa-action", "cancel-maint-batch");
+    btnCancelMb.disabled = true;
+    const mbNowMsg = el("span", "c120-status-msg", "");
+    mbNowActRow.append(btnStartMb, btnCancelMb, mbNowMsg);
+    mbBox.appendChild(mbNowActRow);
+
+    // Automatic batch mode settings
+    const mbAutoTitle = el("h4", "", "Modo automático em ondas/lotes");
+    mbAutoTitle.style.margin = "14px 0 6px";
+    mbBox.appendChild(mbAutoTitle);
+    const mbAutoGrid = el("div", "c120-form-grid");
+    const ckMbAutoEn = makeCheckRow("faMbAutoEn", "Ativar manutenção automática em ondas", "Agrupa as manutenções em lotes sincronizados em vez de enviar 1 por 1 ao longo do dia");
+    const ckMbSuppress = makeCheckRow("faMbSuppress", "Bloquear reparos/A-checks avulsos entre ondas", "Mantém Pending em 0 fora das ondas para evitar o bug da 1ª tela do Fleet");
+    const ckMbAutoHold = makeCheckRow("faMbAutoHold", "Usar Parada Geral nas ondas automáticas", "Segura novas decolagens até todas as aeronaves da onda entrarem em manutenção");
+    const ckMbTg = makeCheckRow("faMbTg", "Avisar no Telegram (início e conclusão da onda)", "Envia resumo de reparos, A-checks e custo total");
+    mbAutoGrid.append(ckMbAutoEn.lbl, ckMbSuppress.lbl, ckMbAutoHold.lbl, ckMbTg.lbl);
+
+    const fMbAutoMode = makeField("Tipo na onda automática", "select", { id: "faMbAutoMode" });
+    for (const [val, txt] of [
+      ["both", "Reparo + A-check juntos"],
+      ["repair", "Somente Reparo"],
+      ["check", "Somente A-check"],
+    ]) {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = txt;
+      fMbAutoMode.inp.appendChild(o);
+    }
+    const fMbAutoScope = makeField("Escopo da onda automática", "select", { id: "faMbAutoScope" });
+    for (const [val, txt] of [
+      ["thresholds", "Apenas aeronaves acima dos limites (desgaste / horas)"],
+      ["all", "Toda a frota junta ao disparar a onda"],
+    ]) {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = txt;
+      fMbAutoScope.inp.appendChild(o);
+    }
+    const fMbMinAc = makeField("Mín. aeronaves acima do limite p/ disparar", "number", { id: "faMbMinAc", min: 1, max: 500 });
+    const fMbMaxHold = makeField("Tempo máx. da parada automática (min)", "number", { id: "faMbMaxHold", min: 15, max: 720, step: 15 });
+    mbAutoGrid.append(fMbAutoMode.wrap, fMbAutoScope.wrap, fMbMinAc.wrap, fMbMaxHold.wrap);
+    mbBox.appendChild(mbAutoGrid);
+
+    const mbSaveRow = el("div", "c120-actions");
+    const btnSaveMb = elIcon("button", "c120-btn c120-btn-primary", "save", "Salvar Manutenção em Massa", true);
+    btnSaveMb.type = "button";
+    btnSaveMb.setAttribute("data-fa-action", "save-maint-batch");
+    const mbSaveMsg = el("span", "c120-status-msg", "");
+    mbSaveRow.append(btnSaveMb, mbSaveMsg);
+    mbBox.appendChild(mbSaveRow);
+
+    const mbHistWrap = el("div");
+    mbHistWrap.style.marginTop = "10px";
+    mbBox.appendChild(mbHistWrap);
+    sec.appendChild(mbBox);
+
     host.appendChild(sec);
 
     // --- Organize #purchaseView's 4 heavy sections into a clean, single-focus workspace tab bar ---
@@ -3842,15 +3954,109 @@
       }
     }
 
+    function hydrateMaintenanceBatch(mb) {
+      if (!mb) return;
+      const plan = mb.plan || {};
+      const wave = mb.active_wave || null;
+      const fs = mb.fleet_summary || {};
+      const hist = Array.isArray(mb.history) ? mb.history : [];
+
+      ckMbAutoEn.inp.checked = !!plan.auto_wave_enabled;
+      ckMbSuppress.inp.checked = plan.suppress_scattered !== false;
+      ckMbAutoHold.inp.checked = plan.auto_wave_hold_departures !== false;
+      ckMbTg.inp.checked = plan.notify_telegram !== false;
+      fMbAutoMode.inp.value = plan.auto_wave_mode || "both";
+      fMbAutoScope.inp.value = plan.auto_wave_scope || "thresholds";
+      fMbMinAc.inp.value = String(plan.auto_wave_min_aircraft != null ? plan.auto_wave_min_aircraft : 10);
+      fMbMaxHold.inp.value = String(plan.auto_wave_max_hold_minutes != null ? plan.auto_wave_max_hold_minutes : 180);
+      if (!fMbNowHoldMin.inp.value) fMbNowHoldMin.inp.value = fMbMaxHold.inp.value;
+
+      mbMetaRow.replaceChildren();
+      if (wave) {
+        mbMetaRow.appendChild(el(
+          "span",
+          "c120-badge " + (wave.hold_departures ? "c120-blocked" : "c120-warning"),
+          wave.hold_departures ? "PARADA GERAL ATIVA" : "ONDA EM ANDAMENTO"
+        ));
+        mbMetaRow.appendChild(el(
+          "span",
+          "c120-badge c120-ok",
+          "Programadas: " + (wave.repaired_count || 0) + " reparo(s) · " + (wave.checked_count || 0) + " A-check(s)"
+        ));
+        mbMetaRow.appendChild(el(
+          "span",
+          "c120-badge",
+          "Fora da base aguardando: " + ((wave.pending_away_ids && wave.pending_away_ids.length) || 0)
+        ));
+        if (wave.total_cost_usd > 0) {
+          mbMetaRow.appendChild(el("span", "c120-badge", "Custo da onda: " + fmtUsd(wave.total_cost_usd)));
+        }
+      } else {
+        mbMetaRow.appendChild(el(
+          "span",
+          "c120-badge " + (plan.auto_wave_enabled ? "c120-ok" : ""),
+          plan.auto_wave_enabled ? "Ondas automáticas: ATIVAS (≥ " + (plan.auto_wave_min_aircraft || 10) + " aviões)" : "Ondas automáticas: desligadas"
+        ));
+      }
+      if (fs.cached) {
+        mbMetaRow.appendChild(el(
+          "span",
+          "c120-badge",
+          "Frota: " + fs.fleet_total + " (" + fs.at_base + " na base · " + fs.away_from_base + " fora)"
+        ));
+        mbMetaRow.appendChild(el(
+          "span",
+          "c120-badge " + ((fs.above_repair_threshold + fs.below_check_threshold) > 0 ? "c120-warning" : "c120-ok"),
+          "Acima do limite: " + fs.above_repair_threshold + " desgaste ≥" + fs.repair_wear_pct + "% · " + fs.below_check_threshold + " A-check ≤" + fs.check_hours_min + "h"
+        ));
+      }
+
+      btnStartMb.disabled = !!wave;
+      btnCancelMb.disabled = !wave;
+      mbWaveBanner.textContent = wave
+        ? (wave.summary || "Onda de manutenção em andamento.")
+        : "Nenhuma onda de manutenção ativa no momento.";
+
+      mbHistWrap.replaceChildren();
+      if (hist.length) {
+        const tbl = el("table", "c120-table");
+        const thead = el("thead");
+        const hr = el("tr");
+        for (const h of ["Status", "Origem", "Tipo", "Reparos / A-checks", "Custo", "Resumo"]) {
+          hr.appendChild(el("th", "", h));
+        }
+        thead.appendChild(hr);
+        tbl.appendChild(thead);
+        const tbody = el("tbody");
+        for (const item of hist.slice(0, 6)) {
+          const tr = el("tr");
+          const okSt = item.status === "completed";
+          const stTd = el("td");
+          stTd.appendChild(el("span", "c120-badge " + (okSt ? "c120-ok" : "c120-blocked"), okSt ? "CONCLUÍDA" : "CANCELADA"));
+          tr.appendChild(stTd);
+          tr.appendChild(el("td", "", item.source === "auto" ? "Automática" : "Manual"));
+          tr.appendChild(el("td", "", (item.mode || "both") + " (" + (item.scope === "all" ? "toda frota" : "limites") + ")"));
+          tr.appendChild(el("td", "", (item.repaired_count || 0) + "R / " + (item.checked_count || 0) + "A"));
+          tr.appendChild(el("td", "", fmtUsd(item.total_cost_usd || 0)));
+          tr.appendChild(el("td", "", item.summary || "—"));
+          tbody.appendChild(tr);
+        }
+        tbl.appendChild(tbody);
+        mbHistWrap.appendChild(tbl);
+      }
+    }
+
     async function loadAuto() {
       btnReload.disabled = true;
       try {
-        const [data, brData] = await Promise.all([
+        const [data, brData, mbData] = await Promise.all([
           fetchJson("/api/fleet/automation"),
           fetchJson("/api/fleet/boost-reroute").catch(() => null),
+          fetchJson("/api/fleet/maintenance-batch").catch(() => null),
         ]);
         hydrate(data);
         if (brData) hydrateBoostReroute(brData);
+        if (mbData) hydrateMaintenanceBatch(mbData);
       } catch (err) {
         autoMsg.className = "c120-status-msg err";
         autoMsg.textContent = "Falha ao carregar automações de frota: " + err.message;
@@ -3963,6 +4169,70 @@
       } catch (err) {
         brMsg.className = "c120-status-msg err";
         brMsg.textContent = "Erro ao restaurar: " + err.message;
+      }
+    });
+
+    btnStartMb.addEventListener("click", async () => {
+      btnStartMb.disabled = true;
+      mbNowMsg.className = "c120-status-msg";
+      mbNowMsg.textContent = "Iniciando onda de manutenção em massa…";
+      try {
+        const payload = {
+          mode: fMbNowMode.inp.value || "both",
+          scope: fMbNowScope.inp.value || "all",
+          hold_departures: !!ckMbNowHold.inp.checked,
+          max_hold_minutes: Math.max(15, parseInt(fMbNowHoldMin.inp.value, 10) || 180),
+        };
+        const res = await postJson("/api/fleet/maintenance-batch/start", payload);
+        hydrateMaintenanceBatch(res.maintenance_batch);
+        mbNowMsg.className = "c120-status-msg ok";
+        mbNowMsg.textContent = res.message || "Onda iniciada!";
+      } catch (err) {
+        btnStartMb.disabled = false;
+        mbNowMsg.className = "c120-status-msg err";
+        mbNowMsg.textContent = "Erro ao iniciar onda: " + err.message;
+      }
+    });
+
+    btnCancelMb.addEventListener("click", async () => {
+      btnCancelMb.disabled = true;
+      mbNowMsg.className = "c120-status-msg";
+      mbNowMsg.textContent = "Cancelando onda ativa…";
+      try {
+        const res = await postJson("/api/fleet/maintenance-batch/cancel", {});
+        hydrateMaintenanceBatch(res.maintenance_batch);
+        mbNowMsg.className = "c120-status-msg ok";
+        mbNowMsg.textContent = res.message || "Onda cancelada.";
+      } catch (err) {
+        mbNowMsg.className = "c120-status-msg err";
+        mbNowMsg.textContent = "Erro ao cancelar: " + err.message;
+      }
+    });
+
+    btnSaveMb.addEventListener("click", async () => {
+      btnSaveMb.disabled = true;
+      mbSaveMsg.className = "c120-status-msg";
+      mbSaveMsg.textContent = "Salvando configuração de manutenção em massa…";
+      try {
+        const payload = {
+          auto_wave_enabled: !!ckMbAutoEn.inp.checked,
+          suppress_scattered: !!ckMbSuppress.inp.checked,
+          auto_wave_hold_departures: !!ckMbAutoHold.inp.checked,
+          notify_telegram: !!ckMbTg.inp.checked,
+          auto_wave_mode: fMbAutoMode.inp.value || "both",
+          auto_wave_scope: fMbAutoScope.inp.value || "thresholds",
+          auto_wave_min_aircraft: Math.max(1, parseInt(fMbMinAc.inp.value, 10) || 10),
+          auto_wave_max_hold_minutes: Math.max(15, parseInt(fMbMaxHold.inp.value, 10) || 180),
+        };
+        const res = await postJson("/api/fleet/maintenance-batch", payload);
+        hydrateMaintenanceBatch(res.maintenance_batch);
+        mbSaveMsg.className = "c120-status-msg ok";
+        mbSaveMsg.textContent = res.message || "Configurações salvas!";
+      } catch (err) {
+        mbSaveMsg.className = "c120-status-msg err";
+        mbSaveMsg.textContent = "Erro ao salvar: " + err.message;
+      } finally {
+        btnSaveMb.disabled = false;
       }
     });
 

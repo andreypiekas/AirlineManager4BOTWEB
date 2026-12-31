@@ -18,6 +18,11 @@ from typing import TYPE_CHECKING, Optional
 from selenium.webdriver.common.by import By
 
 from helpers import clean_response, fmt, to_int
+from maintenance_batch import (
+    MaintenanceBatchStore,
+    execute_maintenance_wave,
+    maybe_trigger_auto_wave,
+)
 from maintenance_ledger import MaintenanceLedger
 from notify import esc
 from route_registry import RouteRegistry
@@ -100,13 +105,19 @@ def run_maintenance(bot: "Bot") -> None:
     do_repair = cfg.get_bool("options", "auto_repair")
     do_check = cfg.get_bool("options", "auto_check")
 
-    for aircraft in sorted(fleet, key=lambda a: -a.wear):
-        if bot.stopping:
-            break
-        if do_repair and aircraft.wear >= repair_at:
-            plan(bot, aircraft, "repair")
-        if do_check and aircraft.hours_to_check <= check_at:
-            plan(bot, aircraft, "check")
+    batch_store = MaintenanceBatchStore()
+    if not batch_store.has_active_wave():
+        maybe_trigger_auto_wave(bot, fleet, store=batch_store)
+    if batch_store.has_active_wave():
+        execute_maintenance_wave(bot, fleet, store=batch_store)
+    elif not batch_store.should_suppress_scattered():
+        for aircraft in sorted(fleet, key=lambda a: -a.wear):
+            if bot.stopping:
+                break
+            if do_repair and aircraft.wear >= repair_at:
+                plan(bot, aircraft, "repair")
+            if do_check and aircraft.hours_to_check <= check_at:
+                plan(bot, aircraft, "check")
     if not bot.stopping:
         check_hangar(bot)
     bot.close_popup()
@@ -162,13 +173,14 @@ def check_hangar(bot: "Bot") -> None:
     bot.notify(f"🏗️ <b>Hangar ampliado</b>: {esc(detail)}.", silent=True, category="hangar")
 
 
-def plan(bot: "Bot", aircraft: Aircraft, kind: str) -> bool:
+def plan_with_cost(bot: "Bot", aircraft: Aircraft, kind: str) -> tuple[bool, int, str]:
+    """Schedule repair or A-check and return ``(ok, cost_usd, status_code)``."""
     label = "reparo" if kind == "repair" else "A-check"
     panel = bot.ajax(f"maint_plan_do.php?type={kind}&id={aircraft.id}", "maintPlanAction")
     sections = panel.find_elements(By.ID, "typeRepair" if kind == "repair" else "typeCheck")
     if not sections:
         log.warning("%s: o painel de %s não foi carregado.", aircraft.reg, label)
-        return False
+        return False, 0, "unavailable"
     section = sections[0]
     cost = section_cost(section)
     buttons = section.find_elements(By.XPATH, _PLAN_BUTTON)
@@ -177,26 +189,29 @@ def plan(bot: "Bot", aircraft: Aircraft, kind: str) -> bool:
         # aircraft is away from base (classes instead of text: works in any game language).
         if section.find_elements(By.CSS_SELECTOR, ".alert-success"):
             reason = "a aeronave já está totalmente reparada"
+            code = "clean"
         elif section.find_elements(By.CSS_SELECTOR, ".alert-danger"):
             reason = "não está em uma base nem voando em direção a ela"
+            code = "away_from_base"
         else:
             reason = "o jogo não oferece essa ação"
+            code = "unavailable"
         log.info("%s: %s não é possível agora (%s).", aircraft.reg, label, reason)
-        return False
+        return False, 0, code
     if not bot.can_spend(cost, f"o serviço de {label} da aeronave {aircraft.reg}", essential=True):
-        return False
+        return False, 0, "budget"
     detail = (f"{label} de {aircraft.reg} ({aircraft.model}, desgaste {aircraft.wear:.1f}%, "
               f"{aircraft.hours_to_check} h até a revisão) por ${fmt(cost)}")
     if bot.dry_run:
         log.info("[SIMULAÇÃO] Programaria %s.", detail)
         bot.notify(f"🧪 SIMULAÇÃO: programaria {esc(detail)}.", silent=True, category="simulation")
-        return True
+        return True, int(cost or 0), "ok"
     before = bot.read_money()
     RouteRegistry().invalidate_fleet_coverage()
     bot.click_element(buttons[0])
     response = bot.wait_text("//*[@id='maintPlanActionDo']", timeout=15)
     if not bot.confirm_purchase(before, cost, f"o serviço de {label} da aeronave {aircraft.reg}", "maintPlanActionDo"):
-        return False
+        return False, 0, "failed"
     bot.spent(cost)
     bot.count("repairs" if kind == "repair" else "checks")
     after_money = bot.read_money()
@@ -218,4 +233,9 @@ def plan(bot: "Bot", aircraft: Aircraft, kind: str) -> bool:
             log.debug("Não foi possível atualizar o ledger local de manutenção.")
     log.info("Programado: %s. %s", detail, clean_response(response))
     bot.notify(f"🔧 <b>Programado: {esc(detail)}</b>.\n{esc(clean_response(response, 200))}".rstrip(), category="maintenance")
-    return True
+    return True, int(cost or 0), "ok"
+
+
+def plan(bot: "Bot", aircraft: Aircraft, kind: str) -> bool:
+    ok, _cost, _status = plan_with_cost(bot, aircraft, kind)
+    return ok

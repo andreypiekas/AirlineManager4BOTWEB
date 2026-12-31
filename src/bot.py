@@ -1075,7 +1075,11 @@ class Bot:
             self._guard(lambda: run_marketing(self), "verificar campanhas de marketing")
         # Maintenance and seat changes go before departures: a landed aircraft can only be repaired,
         # checked or modified while it sits at the base, so plan it before "Depart all" sends it away again.
-        if not has_pending_reroute() and (opt("auto_repair") or opt("auto_check")):
+        from maintenance_batch import MaintenanceBatchStore
+
+        batch_maint_store = MaintenanceBatchStore()
+        batch_maint_active = batch_maint_store.has_active_wave() or batch_maint_store.plan().get("auto_wave_enabled", False)
+        if not has_pending_reroute() and (opt("auto_repair") or opt("auto_check") or batch_maint_active):
             self._guard(lambda: run_maintenance(self), "programar a manutenção")
         if not has_pending_reroute() and (opt("auto_seats") or self.config.get_bool("options", "auto_mods", True)):
             self._guard(lambda: optimize_seats(self), "verificar a oficina (assentos e melhorias)")
@@ -1721,6 +1725,44 @@ class Bot:
             registry.record_dispatch_summary({
                 "status": "troca_de_rota_pendente", "mode": "bloqueado", "simulation": self.dry_run,
             })
+            return
+        from maintenance_batch import MaintenanceBatchStore
+
+        maint_hold_wave = MaintenanceBatchStore().active_departure_hold()
+        if maint_hold_wave is not None:
+            pending_away = set(str(x) for x in (maint_hold_wave.get("pending_away_ids") or ()))
+            landed_rows = []
+            try:
+                from selective_depart import _LANDED_JS
+                landed_rows = self.js(_LANDED_JS) or []
+            except Exception:  # noqa: BLE001
+                landed_rows = []
+            landed_ids = [str(r.get("id") or "") for r in landed_rows if isinstance(r, dict) and r.get("id")]
+            returning_landed = [aid for aid in landed_ids if aid in pending_away]
+            if not returning_landed:
+                log_flights.info(
+                    "Parada geral de manutenção ativa: decolagens retidas aguardando %d aeronave(s) "
+                    "fora da base retornarem para entrar em manutenção juntas.",
+                    len(pending_away),
+                )
+                registry.record_dispatch_summary({
+                    "status": "parada_geral_manutencao",
+                    "mode": "bloqueado_manutencao",
+                    "pending_away": len(pending_away),
+                    "simulation": self.dry_run,
+                })
+                return
+            hold_blocked = {aid: "parada_geral_manutencao" for aid in landed_ids if aid not in pending_away}
+            log_flights.info(
+                "Parada geral de manutenção: liberando retorno à base de %d aeronave(s) pousadas fora do hub "
+                "(retendo %d demais pousadas).",
+                len(returning_landed), len(hold_blocked),
+            )
+            self.open_popup("routes_main.php", "Routes", "nav_routes")
+            try:
+                selective_dispatch(self, registry, extra_blocked=hold_blocked)
+            finally:
+                self.close_popup()
             return
         allow_duplicates = self.config.get_bool("options", "allow_duplicate_routes", False)
         auto_route = self.config.get_bool("options", "auto_route", False)
