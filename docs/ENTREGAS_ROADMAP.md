@@ -6,7 +6,7 @@
 - **Implementação (`src/autonomous_aircraft_order.py`, `tests/test_autonomous_aircraft_order.py`):**
   - Mantida prioridade absoluta para rotas sem aviso de evento (`clean_winner`).
   - Durante eventos globais (`>= 2` rotas observadas todas com aviso de evento, ou baseline limpo pré-evento com ≥ 1h), permite fallback conservador usando **`min(demanda_ao_vivo, demanda_base_limpa_pré_evento)`** para cálculo de lucro e cabine `Y/J/F`, preservando todas as validações ao vivo (`occupied=0`, pistas, alcance/escala e teto financeiro) e rejeitando qualquer rota sem baseline limpo pré-evento.
-- Validado com novo teste de regressão reproduzindo evento global `+60%` + prioridade de rota limpa (`tests/test_autonomous_aircraft_order.py` + `tests/test_fleet_automation_and_hubs.py`, **18/18 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Aguardando autorização explícita do operador para sincronizar na `main` e implantar no Raspberry Pi.
+- Validado com novo teste de regressão reproduzindo evento global `+60%` + prioridade de rota limpa (`tests/test_autonomous_aircraft_order.py` + `tests/test_fleet_automation_and_hubs.py`, **18/18 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Com autorização explícita do operador, sincronizado na **`main`** (`25e0539`) e implantado no Raspberry Pi (`airlinemanager4botweb:melhorias120-globalevent-arm64`, somente `am4bot`, `healthy`, 0 reinícios, 113/113 SHA-256, `HTTP 403` sem token na LAN, rollback `melhorias120-maintbatch-arm64`).
 
 ## 2026-12-30 — Manutenção & A-check em Massa Sincronizados (Parada Geral + Ondas Automáticas)
 
