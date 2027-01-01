@@ -866,3 +866,102 @@ def test_unknown_with_observed_aircraft_id_unblocks_g4_swap_and_registers_post_d
     assert journal.claim_submission(key2, owner2, allow_debit_verified_in_delivery=True) is True
     assert journal.release_executor(owner2)
 
+
+def test_g4_global_event_falls_back_to_clean_pre_event_baseline_and_prefers_clean(isolated_g4, monkeypatch):
+    """During a global AM4 event (all routes boosted), G4 uses conservative pre-event SQLite baseline without inflating cabin."""
+    _seed_g4_data(isolated_g4)
+    # Add a second clean pre-event route (higher baseline profit, recorded 7 days ago) so Stage 2 observes a global event
+    old_ts = time.time() - 7 * 86400
+    with sqlite3.connect(isolated_g4.data / "native_demand.sqlite3") as db:
+        db.execute("UPDATE demand SET observed_at = ?", (old_ts,))
+        db.execute(
+            "INSERT OR REPLACE INTO demand VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("2499", "2555", 1191, 640, 520, 6565.0, 13829, None, old_ts),
+        )
+
+    cfg = AppConfig()
+    _enable_g4(cfg)
+    # Global +60% event on ALL observed routes (like New Year's Day 2027-01-01)
+    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=45: {
+        "routes": [
+            {
+                "origin_id": "2499", "destination_id": "2555", "status": "observed",
+                "detail": {
+                    "observed_aircraft_on_route": 0,
+                    "event_demand_boosted": True,
+                    "observed_daily_demand": {"y": 1906, "j": 1024, "f": 832},
+                    "origin_runway_ft": 14534, "destination_runway_ft": 13829,
+                },
+            },
+            {
+                "origin_id": "2499", "destination_id": "3939", "status": "observed",
+                "detail": {
+                    "observed_aircraft_on_route": 0,
+                    "event_demand_boosted": True,
+                    "observed_daily_demand": {"y": 1482, "j": 954, "f": 741},
+                    "origin_runway_ft": 13124, "destination_runway_ft": 14764,
+                },
+            },
+        ]
+    })
+    monkeypatch.setattr(g4, "read_order_hub_options", lambda bot, model_id="2": {
+        "company_id": "999888",
+        "options": [{"delivery_hub_id": "24154254", "label": "Dubai (DXB)", "disabled": False}],
+    })
+    monkeypatch.setattr(g4, "probe_aircraft_order", lambda bot, req: {
+        "status": "ok",
+        "company_id": "999888",
+        "displayed_cost_usd": 216_879_503,
+        "order_control_available": True,
+    })
+
+    bot_dry, _ = _make_bot(cfg, cash=300_000_000, hangar_free=2, dry_run=True)
+    res_global = g4.evaluate_and_execute_autonomous_aircraft(bot_dry, min_interval_seconds=0)
+    assert res_global["state"] == "dry_run"
+    # Verify cabin matches the UNBOOSTED baseline demand for 2499->3939 (not inflated +60% event demand!)
+    from gamemode import EASY
+    from route_optimizer import estimate_route
+    model_spec = {"id": "2", "name": "A380-800", "price": 215_629_503, "capacity": 600, "range": 14500, "runway": 9680, "speed": 945, "fuel": 21.5, "co2": 0.16, "a_check": 6_468_885, "a_check_hours": 450}
+    expected_est = estimate_route(
+        g4._LiveRouteCandidate(distance=4760.0, y=926, j=596, f=463),
+        seats=600, model=model_spec,
+        mode=EASY, load_factor=bot_dry.load_factor(), fuel_price=bot_dry.fuel_cost_basis(),
+        co2_price=bot_dry.co2_cost_basis(), premium=True, optimal_pricing=False,
+    )
+    boosted_est = estimate_route(
+        g4._LiveRouteCandidate(distance=4760.0, y=1482, j=954, f=741),
+        seats=600, model=model_spec,
+        mode=EASY, load_factor=bot_dry.load_factor(), fuel_price=bot_dry.fuel_cost_basis(),
+        co2_price=bot_dry.co2_cost_basis(), premium=True, optimal_pricing=False,
+    )
+    assert res_global["cabin_yjf"] == {"y": expected_est.layout[0], "j": expected_est.layout[1], "f": expected_est.layout[2]}
+    assert res_global["cabin_yjf"] != {"y": boosted_est.layout[0], "j": boosted_est.layout[1], "f": boosted_est.layout[2]}
+
+    # When one route (2555) is CLEAN and the higher-profit route (3939) is event-boosted, the CLEAN route MUST win!
+    monkeypatch.setattr(g4, "observe_routes", lambda bot, req, budget_seconds=45: {
+        "routes": [
+            {
+                "origin_id": "2499", "destination_id": "2555", "status": "observed",
+                "detail": {
+                    "observed_aircraft_on_route": 0,
+                    "event_demand_boosted": False,
+                    "observed_daily_demand": {"y": 1191, "j": 640, "f": 520},
+                    "origin_runway_ft": 14534, "destination_runway_ft": 13829,
+                },
+            },
+            {
+                "origin_id": "2499", "destination_id": "3939", "status": "observed",
+                "detail": {
+                    "observed_aircraft_on_route": 0,
+                    "event_demand_boosted": True,
+                    "observed_daily_demand": {"y": 1482, "j": 954, "f": 741},
+                    "origin_runway_ft": 13124, "destination_runway_ft": 14764,
+                },
+            },
+        ]
+    })
+    res_clean_wins = g4.evaluate_and_execute_autonomous_aircraft(bot_dry, min_interval_seconds=0)
+    assert res_clean_wins["state"] == "dry_run"
+    assert not (res_clean_wins["route"].endswith("KMG") or "3939" in res_clean_wins["route"])
+
+

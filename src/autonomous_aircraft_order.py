@@ -553,19 +553,46 @@ def evaluate_and_execute_autonomous_aircraft(
         ]
     })
     obs = observe_routes(bot, req_routes, budget_seconds=45)
-    live_winner = None
-    for row in obs.get("routes") or ():
-        if row.get("status") != "observed":
-            continue
+    observed_rows = [r for r in (obs.get("routes") or ()) if r.get("status") == "observed"]
+    all_observed_event_boosted = (
+        len(observed_rows) >= 2
+        and all(
+            (r.get("detail") or {}).get("event_demand_boosted") is True
+            or (r.get("detail") or {}).get("demand_event_warning") is True
+            for r in observed_rows
+        )
+    )
+    clean_winner = None
+    event_baseline_winner = None
+    for row in observed_rows:
         detail = row.get("detail") or {}
         if detail.get("observed_aircraft_on_route") != 0:
-            continue
-        if detail.get("event_demand_boosted") is True or detail.get("demand_event_warning") is True:
             continue
         dem = detail.get("observed_daily_demand") or detail.get("daily_demand") or {}
         if not all(isinstance(dem.get(k), int) and dem[k] >= 0 for k in ("y", "j", "f")):
             continue
         cand = cand_by_pair.get((str(row["origin_id"]), str(row["destination_id"]))) or {}
+        is_event = bool(
+            detail.get("event_demand_boosted") is True
+            or detail.get("demand_event_warning") is True
+        )
+        eval_dem = dem
+        if is_event:
+            base_dem = cand.get("daily_demand") if isinstance(cand.get("daily_demand"), Mapping) else None
+            base_obs_at = cand.get("observed_at")
+            has_old_clean_baseline = (
+                isinstance(base_obs_at, (int, float))
+                and ts - float(base_obs_at) >= 3600.0
+            )
+            if (not base_dem
+                    or cand.get("event_demand_boosted") is True
+                    or not all(isinstance(base_dem.get(k), int) and base_dem[k] >= 0 for k in ("y", "j", "f"))
+                    or sum(int(base_dem[k]) for k in ("y", "j", "f")) <= 0
+                    or not (all_observed_event_boosted or has_old_clean_baseline)):
+                continue
+            # Use the conservative minimum between live demand and clean pre-event SQLite baseline
+            # so cabin Y/J/F sizing and profit never inflate from a temporary global AM4 event.
+            eval_dem = {k: min(int(dem[k]), int(base_dem[k])) for k in ("y", "j", "f")}
         dist_km = float(detail.get("distance_km") or cand.get("direct_distance_km") or cand.get("distance_km") or 0)
         dest_rw = int(detail.get("destination_runway_ft") or detail.get("runway_ft") or 0)
         orig_rw = int(detail.get("origin_runway_ft") or dest_rw)
@@ -598,7 +625,7 @@ def evaluate_and_execute_autonomous_aircraft(
             stopover_code = game_code(stopover_id) or str(stop_obj.name)
             eval_dist = float(getattr(stop_obj, "total_km", 0) or (dist_km * 1.03))
         est = estimate_route(
-            _LiveRouteCandidate(distance=eval_dist, y=dem["y"], j=dem["j"], f=dem["f"]),
+            _LiveRouteCandidate(distance=eval_dist, y=eval_dem["y"], j=eval_dem["j"], f=eval_dem["f"]),
             seats=int(model.get("capacity") or 0),
             model=model,
             mode=mode,
@@ -612,23 +639,40 @@ def evaluate_and_execute_autonomous_aircraft(
         if not est or est.profit_per_day <= 0 or est.profit_per_day < float(policy.min_daily_profit):
             continue
         cabin = {"y": int(est.layout[0]), "j": int(est.layout[1]), "f": int(est.layout[2])}
-        if live_winner is None or est.profit_per_day > live_winner["profit_per_day"]:
-            live_winner = {
-                "origin_id": str(row["origin_id"]),
-                "destination_id": str(row["destination_id"]),
-                "origin_code": game_code(str(row["origin_id"])) or str(row["origin_id"]),
-                "destination_code": game_code(str(row["destination_id"])) or str(row["destination_id"]),
-                "distance_km": int(round(eval_dist)),
-                "stopover_id": stopover_id,
-                "stopover_code": stopover_code,
-                "cabin_yjf": cabin,
-                "profit_per_day": float(est.profit_per_day),
-            }
+        entry = {
+            "origin_id": str(row["origin_id"]),
+            "destination_id": str(row["destination_id"]),
+            "origin_code": game_code(str(row["origin_id"])) or str(row["origin_id"]),
+            "destination_code": game_code(str(row["destination_id"])) or str(row["destination_id"]),
+            "distance_km": int(round(eval_dist)),
+            "stopover_id": stopover_id,
+            "stopover_code": stopover_code,
+            "cabin_yjf": cabin,
+            "profit_per_day": float(est.profit_per_day),
+            "used_pre_event_baseline": is_event,
+            "eval_demand": dict(eval_dem),
+            "live_demand": dict(dem),
+        }
+        if not is_event:
+            if clean_winner is None or entry["profit_per_day"] > clean_winner["profit_per_day"]:
+                clean_winner = entry
+        elif event_baseline_winner is None or entry["profit_per_day"] > event_baseline_winner["profit_per_day"]:
+            event_baseline_winner = entry
 
+    live_winner = clean_winner or event_baseline_winner
     if not live_winner:
         return _save_autonomous_status(
             {"state": "blocked", "reason": "nenhuma_rota_passou_revalidacao_ao_vivo", "model": model_name},
             path=status_path,
+        )
+    if live_winner.get("used_pre_event_baseline"):
+        ev_d = live_winner["eval_demand"]
+        lv_d = live_winner["live_demand"]
+        log.info(
+            "[G4 AUTÔNOMO] Evento global de demanda ativo no jogo; usando demanda base limpa pré-evento "
+            "para %s → %s (%dY/%dJ/%dF vs. %dY/%dJ/%dF no evento).",
+            live_winner["origin_code"], live_winner["destination_code"],
+            ev_d["y"], ev_d["j"], ev_d["f"], lv_d["y"], lv_d["j"], lv_d["f"],
         )
 
     # 7. Live delivery hub mapping + exact read-only checkout quote

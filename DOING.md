@@ -1,5 +1,14 @@
 # DOING — Registro de Alterações
 
+## 2027-01-01 — Fallback Conservador de Demanda Pré-Evento no G4 Durante Eventos Globais do AM4
+
+- **Causa raiz comprovada ao vivo no Raspberry Pi (`01h37–01h41`):**
+  - Com 2 vagas livres no hangar (`290/292`), o G4 travou em `nenhuma_rota_passou_revalidacao_ao_vivo` porque o evento global de Ano Novo do AM4 (+60% de demanda mundial) marca `event_demand_boosted=true` em **100%** das rotas ao vivo (`DEL → CDG`, `ULN → CAI`, `ULN → AQJ` todas exatamente `×1,60` sobre o banco limpo pré-evento).
+- **Correção aplicada (`src/autonomous_aircraft_order.py`, `tests/test_autonomous_aircraft_order.py`):**
+  - O Estágio 2 do G4 continua **priorizando estritamente** rotas sem aviso de evento quando disponíveis.
+  - Quando **todas** as rotas observadas vierem com aviso de evento global (ou quando a rota possuir baseline limpo pré-evento com ≥ 1h em `native_demand.sqlite3` sem `event_demand_boosted`), o G4 calcula lucro e cabine `Y/J/F` pelo mínimo conservador **`min(demanda_ao_vivo, demanda_base_limpa_pré_evento)`** — mantendo todas as checagens ao vivo (`0` aviões na rota, pistas, alcance/escala e lucro mínimo) e nunca inflando a cabine pela demanda temporária do evento.
+  - Rotas sem baseline limpo pré-evento continuam bloqueadas (fail-closed).
+
 ## 2026-12-30 — Manutenção & A-check em Massa Sincronizados (Parada Geral / Ondas Automáticas)
 
 - **Motivação:** No Airline Manager 4, colocar aeronaves em manutenção/A-check 1 por 1 ao longo do dia mantém a fila `Pending` sempre populada e aciona o bug antigo do jogo que esconde a página 1 de `Fleet → Routes`.

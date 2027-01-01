@@ -1,5 +1,13 @@
 # Histórico de entregas do roadmap
 
+## 2027-01-01 — Fallback Conservador de Demanda Base Pré-Evento no G4 Durante Eventos Globais do AM4
+
+- **Diagnóstico ao vivo no Raspberry Pi (`01h37–01h41`):** hangar com `2` vagas livres (`290/292`), `5/30` aquisições em 24h e `G4` bloqueado em `nenhuma_rota_passou_revalidacao_ao_vivo` porque o evento global de Ano Novo (+60% de demanda) marcou `event_demand_boosted=true` em todas as rotas observadas ao vivo (`DEL → CDG`, `ULN → CAI`, `ULN → AQJ`, todas exatamente `×1,60` acima do baseline limpo em `native_demand.sqlite3`).
+- **Implementação (`src/autonomous_aircraft_order.py`, `tests/test_autonomous_aircraft_order.py`):**
+  - Mantida prioridade absoluta para rotas sem aviso de evento (`clean_winner`).
+  - Durante eventos globais (`>= 2` rotas observadas todas com aviso de evento, ou baseline limpo pré-evento com ≥ 1h), permite fallback conservador usando **`min(demanda_ao_vivo, demanda_base_limpa_pré_evento)`** para cálculo de lucro e cabine `Y/J/F`, preservando todas as validações ao vivo (`occupied=0`, pistas, alcance/escala e teto financeiro) e rejeitando qualquer rota sem baseline limpo pré-evento.
+- Validado com novo teste de regressão reproduzindo evento global `+60%` + prioridade de rota limpa (`tests/test_autonomous_aircraft_order.py` + `tests/test_fleet_automation_and_hubs.py`, **18/18 pytest**), `ruff check`, `compileall` e smoke test ao vivo do `WebDashboard`. Aguardando autorização explícita do operador para sincronizar na `main` e implantar no Raspberry Pi.
+
 ## 2026-12-30 — Manutenção & A-check em Massa Sincronizados (Parada Geral + Ondas Automáticas)
 
 - **Contexto:** Contorno definitivo para o bug do AM4 na página 1 de `Fleet → Routes` causado por aeronaves em manutenção pendente ao longo do dia.
